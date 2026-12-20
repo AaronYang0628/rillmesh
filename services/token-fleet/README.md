@@ -102,6 +102,10 @@ specific files to a staging directory and verify them against the backup.
 
 ## Request-level balancing (offline prototype)
 
+The account owning 47 is the designated management account, not a transit
+router. See the [cross-account handoff](peer-handoff.md) for the proposed
+per-account roles. A designation or template is not evidence of a live grant.
+
 115 and 120 are in the same region but distinct VPCs and vSwitches. During
 management cutover both directed private HTTPS checks timed out before TLS.
 The four existing SSH returns to minipc are not direct peer links. Verify
