@@ -1,9 +1,16 @@
-# Direct candidate metrics
+# Uptime entry metrics
 
 Run on `72602-minipc` under the existing Uptime observer ownership. This
 collector streams a fixed numeric allowlist every 10 seconds over one SSH
-session to the verified `ecs-lc-99` alias. The remote shell drops privileges to
-`nobody` before reading the sample script. It writes no files on that host.
+session per host. Each unit independently checks the execution host, alias,
+address and port before connecting. No fallback between hosts is allowed.
+`ecs-lc-99` runs the secondary sample as `nobody`. `ecs-99` uses its existing
+administrative alias with `no-new-privs` and a bounding set limited to
+`dac_override` because the HAProxy master socket and filesystem require
+privileged access. Its sole runtime command is `@1 show stat` followed by
+`quit`. Only the fixed HTTPS frontend and default Web backend counters are
+selected. Do not expose the socket, raw CSV, SSH credentials or paths to the
+observer. The remote samplers write no files on either host.
 All access is read-only; no request or client metadata is collected. No new
 listening ports, keys or cluster permissions are required.
 
@@ -17,20 +24,33 @@ sudo systemctl daemon-reload
 sudo systemctl enable --now token-secondary-metrics.service
 systemctl show token-secondary-metrics.service -p ActiveState -p NRestarts -p MemoryCurrent
 getfacl -np /run/uptime-traffic/secondary-load.json
+
+sudo systemd-analyze verify --man=no "$PWD/token-primary-metrics.service"
+sudo install -m 0644 token-primary-metrics.service /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now token-primary-metrics.service
+systemctl show token-primary-metrics.service -p ActiveState -p NRestarts -p MemoryCurrent
+getfacl -np /run/uptime-traffic/primary-load.json
 ```
 
 The host requires `setfacl`. The directory is shared with the existing
 read-only snapshot timer. Only the owner and observer UID 65532 can read this
-file. `load.cjs` rejects stale, nonnumeric or inconsistent snapshots. Only
-the authenticated `/traffic/load.json` route serves the projected metrics.
+files. `load.cjs` rejects stale, nonnumeric or inconsistent snapshots. Only
+the authenticated `/traffic/load.json` and `/traffic/primary-load.json`
+routes serve the projected metrics. The primary reports shared 443 TCP
+connections, not token HTTP requests. `memory.max=max` maps to zero as the
+unlimited sentinel; it is not a zero-byte cap.
 The service retains the last hour in RAM and `/run`; an interruption resets
 the chart. The cumulative gateway counters survive collector restarts only
 as long as the gateway process itself stays up.
 
-For updates restart only `token-secondary-metrics.service`. Roll back the
+For updates restart only the affected sampler. Roll back the
 observer ConfigMap first if retiring the panel. Then disable the collector:
 
 ```bash
+sudo systemctl disable --now token-primary-metrics.service
+sudo rm -f /etc/systemd/system/token-primary-metrics.service
+rm -f /run/uptime-traffic/primary-load.json
 sudo systemctl disable --now token-secondary-metrics.service
 sudo rm -f /etc/systemd/system/token-secondary-metrics.service
 sudo systemctl daemon-reload
