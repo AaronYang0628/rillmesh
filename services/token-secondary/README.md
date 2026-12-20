@@ -88,3 +88,27 @@ identity and remove just `ip token_secondary_candidate`. Never flush the
 ruleset. If production traffic has subsequently been authorized, first
 confirm a healthy primary and verified DNS rollback and allow cached and
 existing connections to drain before stopping the candidate.
+
+## 2026-12-20 acceptance evidence
+
+- Both amd64 gateway binaries matched. Both private returns verified TLS 1.3
+  and distinct client/server identities. `TestPrivateLink` used the isolated
+  `.invalid` receiver to verify six concurrent compressed requests and their
+  checksums, first SSE event delivery and cancellation, and a deliberately
+  lost backend response with exactly one delivery. Local tests also covered
+  host rejection, OAuth callback forwarding, WebSocket upgrade and recovery.
+- Run `sh verify-private.sh` for link-only checks. `sh start-validation.sh`
+  is an explicitly authorized operation; it starts the edge and validation
+  unit, checks the source restriction and writes only a timestamp and fixed
+  success classification to `/run/uptime-traffic/validation.json`.
+- The 09:54 CST source-limited verification checked the public CA chain,
+  hostname, pinned candidate leaf, HTTP 308 redirect, `/health`, HTML root
+  with Helper marker, login page, public settings, Helper health and the
+  expected unauthenticated `/v1/models` rejection. All checks also succeeded
+  with the primary return stopped; both links verified again after restoration.
+  The verification rule expires after two hours. The public experiment retained
+  its independent TLS identity and synthetic mode.
+- Neither authenticated OAuth completion nor billable inference was exercised
+  on the candidate. No traffic proportion was changed. There is no production
+  DNS writer installed: `control/` is an authenticated, write-locked preview.
+  Production activation requires separate acceptance and explicit authorization.
