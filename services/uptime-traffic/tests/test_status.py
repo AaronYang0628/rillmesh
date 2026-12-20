@@ -27,6 +27,7 @@ def record(
 ) -> SimpleNamespace:
     return SimpleNamespace(
         rr=rr,
+        locked=False,
         type=record_type,
         line=line,
         value=value,
@@ -68,6 +69,33 @@ class FailingClient:
 
 
 class SnapshotTests(unittest.TestCase):
+    def test_three_independent_weights_and_paused_entries(self):
+        records = [record(value=ip, weight=w, lba_status=True)
+                   for ip, w in zip(bridge.ENTRIES.values(), [60, 30, 10])]
+        snapshot = bridge.build_snapshot(records[::-1], 123)
+        self.assertEqual(snapshot["weights"], {"47": 60, "115": 30, "120": 10})
+        self.assertEqual(snapshot["wrqPercent"], 10)
+        records[1].status = "DISABLE"
+        records[0].weight = 90
+        self.assertEqual(bridge.build_snapshot(records)["weights"], {"47": 90, "115": 0, "120": 10})
+        records[2].status = "DISABLE"
+        records[0].weight = 100
+        snapshot = bridge.build_snapshot(records)
+        self.assertTrue(snapshot["primaryOnly"])
+        self.assertEqual(snapshot["weights"], {"47": 100, "115": 0, "120": 0})
+
+    def test_noncanonical_weights_read_only_and_conflicts_are_ambiguous(self):
+        records = [record(value=ip, weight=w, lba_status=True)
+                   for ip, w in zip(bridge.ENTRIES.values(), [70, 30, 10])]
+        snapshot = bridge.build_snapshot(records)
+        self.assertAlmostEqual(snapshot["wrqPercent"], 9.0909)
+        self.assertNotIn("weights", snapshot)
+        records[0].weight = 60
+        records[2].locked = True
+        self.assertNotIn("weights", bridge.build_snapshot(records))
+        for extra in [records[2], record(value="192.0.2.1", status="DISABLE")]:
+            self.assertEqual(bridge.build_snapshot(records+[extra])["error"], "state_ambiguous")
+
     def test_single_primary_record_is_proven_exclusive(self):
         snapshot = bridge.build_snapshot([record()], observed_at=123)
         self.assertEqual(snapshot, {

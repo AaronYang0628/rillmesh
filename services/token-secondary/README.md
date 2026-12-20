@@ -1,16 +1,19 @@
-# Token second entry — manual 90:10 DNS canary
+# Token second entry — manual weighted DNS
 
 As of 2026-12-20 the operator completed an actual browser login, then
 published the weighted default A records from the AliDNS console. API
 readback: `47.110.67.161` ID `2084532536059148288` weight 90 and
 `115.29.224.174` ID `2134504684118425600` weight 10, both enabled, TTL 600.
 Both authorities returned the secondary independently. The operator later
-adjusted the weights to 80:20 from Uptime. Check current identities, weights
+adjusted the weights to 80:20 from Uptime, then registered the independent
+third entry in AliDNS. For the verified three-record set and current rollback
+procedure use `control/rollout-adapter-README.md`. Check current identities, weights
 and health before any new change. There is no automatic schedule.
 For rollback verify 47 is healthy and enabled, use the panel's rollback
-or pause only the exact 115 record in the console, check API, both authorities and public resolvers,
-and leave 115 running to drain DNS caches and ongoing streams. Never disable
-the weighted policy with both records enabled.
+or set 47 to 100 and pause 115 and 120 in the console. Check the API,
+both authorities and public resolvers. Leave the two compressed entries
+running to drain DNS caches and ongoing streams. Never disable the
+weighted policy with multiple records enabled.
 
 Run from `72602-minipc` only. `sh check-alias` must succeed before a connection.
 Use only `ecs-lc-99` with the pinned SSH host key. Check the separate handoff in

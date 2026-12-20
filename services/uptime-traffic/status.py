@@ -21,6 +21,8 @@ DOMAIN = "72602.space"
 RECORD_NAME = "token"
 PRIMARY = "47.110.67.161"
 SECONDARY = "115.29.224.174"
+WRQ = "120.55.74.105"
+ENTRIES = {"47": PRIMARY, "115": SECONDARY, "120": WRQ}
 CREDENTIAL_FILE = pathlib.Path("/home/aaron/.aliyun-keys")
 OUTPUT_FILE = pathlib.Path("/run/uptime-traffic/status.json")
 PAGE_SIZE = 500
@@ -148,7 +150,7 @@ def build_snapshot(records: list[Any], observed_at: int | None = None) -> dict[s
         enabled = _record_status(_field(record, "status"))
         lba_status = _as_bool(_field(record, "lba_status"))
         weight = _as_int(_field(record, "weight"))
-        if address is None or enabled is None:
+        if address not in ENTRIES.values() or enabled is None or any(r["address"] == address for r in rows):
             return snapshot
         rows.append(
             {
@@ -193,9 +195,6 @@ def build_snapshot(records: list[Any], observed_at: int | None = None) -> dict[s
     addresses = {row["address"] for row in enabled_rows}
     if not addresses:
         return snapshot
-    if not addresses.issubset({PRIMARY, SECONDARY}):
-        return snapshot
-
     snapshot["primaryOnly"] = addresses == {PRIMARY}
     if weighted:
         total_weight = sum(row["weight"] for row in enabled_rows)
@@ -211,6 +210,16 @@ def build_snapshot(records: list[Any], observed_at: int | None = None) -> dict[s
             return snapshot
         snapshot["primaryPercent"] = primary_percent
         snapshot["secondaryPercent"] = secondary_percent
+        if any(row["address"] == WRQ for row in rows):
+            effective = {r["address"]: r["weight"] for r in enabled_rows}
+            snapshot["wrqPercent"] = _percentage(effective.get(WRQ, 0), total_weight)
+            snapshot["wrqEnabled"] = WRQ in addresses
+            # A fractional share or a missing/locked entry is observable, not
+            # a writable state. Never expose record IDs to the observer.
+            if (len(rows) == len(ENTRIES) and PRIMARY in addresses and total_weight == 100
+                    and snapshot["ttl"] == 600 and all(_field(r, "locked") is False for r in records)
+                    and all(r["weight"] is not None and r["weight"] <= 100 for r in rows)):
+                snapshot["weights"] = {k: effective.get(ip, 0) for k, ip in ENTRIES.items()}
     elif addresses == {PRIMARY}:
         snapshot["primaryPercent"] = 100.0
         snapshot["secondaryPercent"] = 0.0

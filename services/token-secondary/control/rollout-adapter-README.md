@@ -2,8 +2,8 @@
 
 The authenticated panel at `https://uptime.72602.space/traffic/#allocation-control`
 uses `/traffic/rollout`. The classic `/traffic/preview` and locked `/traffic/apply`
-are independent. On 2026-12-20 the operator moved from the initial console
-90:10 to 80:20 via the inline Uptime card. Use a recent AliDNS readback for
+are independent. On 2026-12-20 the operator added the WRQ record in the
+console with an initial three-node split of 60:30:10. Use a recent AliDNS readback for
 current state; no scheduler changes the weights.
 
 ## Boundary
@@ -14,21 +14,25 @@ requires a same-origin control POST. Its only writer channel is
 65532. The service independently checks `SO_PEERCRED`. The writer runs as
 a separate systemd DynamicUser. No cloud credential is mounted in Kubernetes.
 
-`GET /status` reports the administrator enable gate. `POST /apply` accepts
-only `expected` and `secondaryPercent` (integers 0–99) plus a UUIDv4
-`requestId`. The backend rechecks these exact weighted default-line A
+`GET /status` reports the administrator enable gate and node list.
+`POST /apply` accepts only `expected`, `target` and a UUIDv4 `requestId`.
+Both maps must contain exactly `47`, `115` and `120`, with nonnegative
+integer percentages summing to 100 and at least 1% on 47. A zero pauses a
+record without deleting it. Legacy two-node writes are rejected.
+The backend rechecks these exact weighted default-line A
 records for `token.72602.space`, TTL 600, before writing:
 
 | Entry | ID | Address |
 |---|---|---|
 | 47 | `2084532536059148288` | `47.110.67.161` |
 | 115 | `2134504684118425600` | `115.29.224.174` |
+| 120 | `2134660905840538624` | `120.55.74.105` |
 
-`DescribeDomainRecords` supplies `LbaStatus` on both records. The only other
+`DescribeDomainRecords` supplies `LbaStatus` on all three records. The only other
 permitted SDK calls are `UpdateDNSSLBWeight` and `SetDomainRecordStatus`.
 Scope all three to `acs:alidns::<account-id>:domain/72602.space` on a
 dedicated, API-only RAM user. Never use shared credentials. The application
-enforces the exact pair; the RAM domain scope alone does not pin record IDs.
+enforces the exact set; the RAM domain scope alone does not pin record IDs.
 
 ## Install and verify on 72602-minipc
 
@@ -58,11 +62,12 @@ enforces the exact pair; the RAM domain scope alone does not pin record IDs.
 
 ## Change and rollback
 
-Select a target using the inline slider or preset and confirm the old and
+Select a target using the two inline sliders and confirm the old and
 new values. A lock and durable SQLite ledger serialize manual changes and
-block replay. The writer checks 47 before changes and 115 before increases.
-It lowers one weight before raising the other to avoid overshoot. A paused
-115 is enabled only after the positive weights are prepared. Do not change
+block replay. The writer checks 47 and every node gaining weight. It raises
+receiving weights before reducing donor weights to avoid overshoot. Paused
+entries are prepared before enabling. A fresh matching read is required at
+each step; external edits stop the transaction. Do not change
 the console at the same time: AliDNS does not offer a conditional write.
 
 The writer re-reads after lost responses and attempts verified 47-only
@@ -73,9 +78,9 @@ The observer snapshot refreshes every two minutes. DNS response percentages
 are not HTTP request percentages.
 
 To roll traffic back, verify 47 is healthy and enabled, then choose
-`回退到 47 · 100%`. The writer pauses 115 and restores primary weight 100.
-For console recovery, pause only 115; do not disable weighting with both
-records active. Allow DNS caches and existing connections to drain.
+`回退到 47 · 100%`. The writer restores primary weight 100 and pauses 115
+and 120. For console recovery, follow the same order. Never disable
+weighting with multiple active records. Allow DNS caches and existing connections to drain.
 `sudo /usr/local/sbin/token-dns-setup --lock` removes the publish gate and
 stops the writer; it does not change DNS. Check any in-flight action before
 revoking the dedicated credential or replacing the controller.

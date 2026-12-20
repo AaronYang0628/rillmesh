@@ -1,4 +1,4 @@
-# WRQ entry — directed acceptance, no public DNS allocation
+# WRQ entry — third weighted token entry
 
 Candidate `ecs-wrq-99` → `root@120.55.74.105:22`, 2 vCPU, 2 GiB,
 nominal 3 Mbps. The alias is authorized for onboarding from 72602-minipc
@@ -69,9 +69,11 @@ TCP 80/443 directly and does not install redirection or test listeners.
   `limit-wrq.sock`, isolated from `limit.sock`; state uses
   `/var/lib/token-wrq-limit`. Verify the dashboard tab, synchronized
   limits and error attribution. The collector must never fall back to 115.
-- The DNS writer pins exactly two records. Neither a third A record
-  nor automatic publication is part of this bundle. Extend the reader,
-  writer, pinned identities, rollback and UI together before adding DNS.
+- The operator manually enabled the WRQ A record on 2026-12-20. The
+  verified initial three-node weights were 60:30:10, TTL 600. Treat WRQ
+  as live. Check the current snapshot and provider before maintenance.
+  No DNS action is part of the deployment bundle. See the three-node
+  publisher contract in `../token-secondary/control/rollout-adapter-README.md`.
 
 ## Verified deployment
 

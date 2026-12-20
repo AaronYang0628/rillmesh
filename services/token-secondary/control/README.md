@@ -1,6 +1,10 @@
 # Token secondary locked control
 
-This document covers the locked **preview socket only**. The separately
+This document covers the locked **preview socket only**. Historical
+two-record examples below do not apply to the live three-record set.
+For three records, send `expected` and `target` maps with exact keys
+`47`, `115`, `120`, integer weights summing to 100 and 47 positive. A
+two-record preview cannot match a three-record snapshot. The separately
 deployed, authenticated manual writer has a different socket and service;
 see [rollout-adapter-README.md](rollout-adapter-README.md).
 

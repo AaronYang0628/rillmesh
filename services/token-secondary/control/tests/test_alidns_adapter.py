@@ -1,565 +1,238 @@
-from __future__ import annotations
-
-import json
+"""In-memory AliDNS responses only. Never construct a credentialed client."""
 import concurrent.futures
-import pathlib
+import io
+import json
+from pathlib import Path
 import sys
 import tempfile
-import types
+from types import SimpleNamespace as Obj
 import unittest
+from unittest.mock import patch
+import uuid
 
-sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import alidns_adapter as adapter
 import controller
 
 
-UUID1 = "9b4430a8-10f7-4db0-96d5-42018c6d42aa"
-UUID2 = "b411cb90-06c5-49a6-b9dd-140e2f9bb7bb"
+def weights(b, c):
+    return {"47": 100-b-c, "115": b, "120": c}
 
 
-class Request:
-    def __init__(self, **values):
-        self.__dict__.update(values)
+START = weights(30, 10)
+MODELS = Obj(DescribeDomainRecordsRequest=Obj, UpdateDNSSLBWeightRequest=Obj,
+             SetDomainRecordStatusRequest=Obj)
 
 
-MODELS = types.SimpleNamespace(
-    DescribeDomainRecordsRequest=Request,
-    SetDomainRecordStatusRequest=Request,
-    UpdateDNSSLBWeightRequest=Request,
-)
+def body(target, expected=START):
+    return json.dumps({"target": target, "expected": expected, "requestId": str(uuid.uuid4())}).encode()
 
 
-def record(
-    record_id: str,
-    value: str,
-    *,
-    status: str,
-    weight: int,
-    ttl: int = 600,
-    rr: str = "token",
-    record_type: str = "A",
-    line: str = "default",
-    lba_status: bool = True,
-    locked: bool = False,
-):
-    return types.SimpleNamespace(
-        record_id=record_id,
-        domain_name="72602.space",
-        rr=rr,
-        type=record_type,
-        line=line,
-        value=value,
-        ttl=ttl,
-        status=status,
-        weight=weight,
-        lba_status=lba_status,
-        locked=locked,
-    )
+class FakeCloud:
+    def __init__(self, initial=START):
+        self.rows = {n: Obj(domain_name="72602.space", rr="token", line="default", type="A",
+                            record_id=rid, value=ip, status="ENABLE" if initial[n] else "DISABLE",
+                            weight=initial[n] or 7, locked=False, lba_status=True, ttl=600)
+                     for n, (ip, rid) in adapter.RECORDS.items()}
+        self.writes = []
+        self.states = []
+        self.reads = 0
+        self.fail_before = set()
+        self.lose_response = set()
+        self.fail_read = set()
+        self.before_read = lambda _: None
+
+    def describe_domain_records(self, r):
+        assert (r.domain_name, r.rrkey_word, r.search_mode) == ("72602.space", "token", "EXACT")
+        self.reads += 1
+        if self.reads in self.fail_read:
+            raise RuntimeError("fixture unavailable")
+        self.before_read(self.reads)
+        return Obj(body=Obj(total_count=len(self.rows),
+                            domain_records=Obj(record=list(reversed(list(self.rows.values()))))))
+
+    def write(self, req, attr):
+        node = next(n for n, (_, rid) in adapter.RECORDS.items() if rid == req.record_id)
+        value = getattr(req, attr)
+        self.writes.append((node, attr, value))
+        if len(self.writes) in self.fail_before:
+            raise OSError("failed before write")
+        setattr(self.rows[node], attr, value)
+        self.states.append({k: r.weight if r.status.upper()=="ENABLE" else 0 for k, r in self.rows.items()})
+        if len(self.writes) in self.lose_response:
+            raise TimeoutError("lost response")
+
+    def update_dnsslbweight(self, r):
+        self.write(r, "weight")
+
+    def set_domain_record_status(self, r):
+        self.write(r, "status")
 
 
-class FakeAliDNS:
-    def __init__(
-        self,
-        *,
-        secondary_enabled: bool = False,
-        primary_weight: int = 100,
-        secondary_weight: int = 10,
-        weighted: bool = True,
-        fail_after: set[str] | None = None,
-        records: list[object] | None = None,
-    ):
-        self.records = records or [
-            record(
-                adapter.PRIMARY_RECORD_ID,
-                "47.110.67.161",
-                status="Enable",
-                weight=primary_weight,
-            ),
-            record(
-                adapter.SECONDARY_RECORD_ID,
-                "115.29.224.174",
-                status="Enable" if secondary_enabled else "Disable",
-                weight=secondary_weight,
-            ),
-        ]
-        self.weighted = weighted
-        self.fail_after = set(fail_after or ())
-        self.calls: list[tuple[str, str | None, object | None]] = []
-        self.allocation_history: list[float] = []
+class TestPublishing(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.directory = Path(tmp.name)
+        self.ledger = controller.SqliteReplayLedger(self.directory / "ledger.sqlite3")
+        self.down = set()
+        self.cloud = FakeCloud()
+        self.writer = self.publisher(self.cloud)
 
-    def _remember_allocation(self):
-        primary = next(r for r in self.records if r.value == "47.110.67.161")
-        secondary = next(r for r in self.records if r.value == "115.29.224.174")
-        if secondary.status != "Enable":
-            self.allocation_history.append(0.0)
-        else:
-            self.allocation_history.append(
-                100 * secondary.weight / (primary.weight + secondary.weight)
-            )
+    def publisher(self, cloud):
+        return adapter.Publisher(adapter.AliDNSBackend(cloud, MODELS), self.ledger,
+                                 lambda n: n not in self.down, lambda: True)
 
-    def describe_domain_records(self, request):
-        self.calls.append(("read_records", request.rrkey_word, None))
-        records = [r for r in self.records if request.rrkey_word == r.rr]
-        if not self.weighted:
-            for r in records:
-                r.lba_status = False
-        return types.SimpleNamespace(
-            body=types.SimpleNamespace(
-                total_count=len(records),
-                domain_records=types.SimpleNamespace(record=records),
-            )
-        )
+    def test_change_two_weights_keep_other_node_and_check_each_step(self):
+        for start, end in [(START, weights(30, 20)), (START, weights(40, 5)),
+                           (START, weights(0, 10)), (START, weights(30, 0)),
+                           (weights(0, 0), weights(30, 10)), (weights(0, 90), weights(99, 0)),
+                           (weights(49, 50), weights(0, 0)), (START, START)]:
+            with self.subTest(start=start, end=end):
+                cloud = FakeCloud(start)
+                self.assertEqual(self.publisher(cloud).apply(body(end, start)), (200, {"weights": end}))
+                self.assertEqual(cloud.states[-1] if cloud.states else start, end)
+                self.assertEqual(cloud.reads, 1 + len(cloud.writes)*2)
+                self.assertFalse(any(n=="47" and attr=="status" for n, attr, _ in cloud.writes))
+                for intermediate in cloud.states:
+                    self.assertGreater(intermediate["47"], 0)
+                    for n, value in intermediate.items():
+                        self.assertLessEqual(100*value, max(start[n],end[n])*sum(intermediate.values()))
+                if start == end:
+                    self.assertEqual(cloud.writes, [])
 
-    def set_domain_record_status(self, request):
-        self.calls.append(("set_status", request.record_id, request.status))
-        target = next(item for item in self.records if item.record_id == request.record_id)
-        target.status = request.status
-        self._remember_allocation()
-        if "set_status" in self.fail_after:
-            self.fail_after.remove("set_status")
-            raise RuntimeError("simulated lost response")
-        return types.SimpleNamespace(
-            body=types.SimpleNamespace(record_id=request.record_id, status=request.status)
-        )
+    def test_reject_legacy_or_incomplete_and_extra_keys(self):
+        for invalid in [30, None, {"47":70,"115":30}, {**START,"extra":0}, weights(100,0),
+                        weights(-1,2), weights(True,1), weights(3.5,5), {**START,"120":11}]:
+            for raw in (body(invalid), body(START,invalid)):
+                self.assertEqual(self.writer.apply(raw)[0],400)
+        raw = body(weights(0,0))
+        for bad in [raw.replace(b'"47":', b'"47": 1, "47":', 1), raw.replace(b'"target"',b'"rr"'),
+                    raw.replace(b'"requestId": "', b'"requestId": "bad-'), b'{}', b'x'*1025]:
+            self.assertEqual(self.writer.apply(bad)[0],400)
+        self.assertEqual(self.cloud.reads,0)
 
-    def update_dnsslbweight(self, request):
-        self.calls.append(("set_weight", request.record_id, request.weight))
-        target = next(item for item in self.records if item.record_id == request.record_id)
-        target.weight = request.weight
-        self._remember_allocation()
-        if "set_weight" in self.fail_after:
-            self.fail_after.remove("set_weight")
-            raise RuntimeError("simulated lost response")
-        return types.SimpleNamespace(
-            body=types.SimpleNamespace(record_id=request.record_id, weight=request.weight)
-        )
+    def test_bad_or_unexpected_records_block_all_writes(self):
+        for key, value in [("value","192.0.2.1"), ("record_id","wrong"), ("status","inactive"),
+                           ("locked",True), ("line","telecom"), ("type","AAAA"), ("rr","token-beta"),
+                           ("ttl",60), ("lba_status",False), ("weight",True), ("domain_name","other.invalid")]:
+            cloud = FakeCloud()
+            setattr(cloud.rows["120"],key,value)
+            self.assertEqual(self.publisher(cloud).apply(body(weights(10,25)))[0],409)
+            self.assertFalse(cloud.writes)
+        for action in ["missing","extra","disabled47","external"]:
+            cloud = FakeCloud()
+            if action=="missing":
+                del cloud.rows["120"]
+            elif action=="extra":
+                cloud.rows["other"]=cloud.rows["120"]
+            elif action=="disabled47":
+                cloud.rows["47"].status="DISABLE"
+            else:
+                cloud.before_read=lambda i: setattr(cloud.rows["115"],"weight",31) if i==2 else None
+            self.assertEqual(self.publisher(cloud).apply(body(weights(30,0)))[0],409)
+            self.assertFalse(cloud.writes)
 
-    def mutation_calls(self):
-        return [
-            name for name, _identity, _value in self.calls
-            if name in {"set_status", "set_weight"}
-        ]
+    def test_health_rollback_and_gate(self):
+        self.down.update(["115","120"])
+        for target in [weights(31,10),weights(30,11)]:
+            self.assertEqual(self.writer.apply(body(target))[1]["error"], "health_check_failed")
+        self.down.add("47")
+        self.assertEqual(self.writer.apply(body(weights(0,0)))[0],409)
+        self.assertFalse(self.cloud.writes)
+        self.down.remove("47")
+        self.assertEqual(self.writer.apply(body(weights(0,0)))[0],200)
+        self.assertEqual(self.cloud.states[-1],adapter.PRIMARY_ONLY)
+        self.writer.gate=lambda:False
+        self.assertEqual(self.writer.apply(body(START,weights(0,0)))[0],423)
 
+    def test_lost_response_and_failed_readback(self):
+        self.cloud.lose_response.update([1,2,3])
+        self.assertEqual(self.writer.apply(body(weights(0,0)))[0],200)
+        self.assertEqual(len(self.cloud.writes),3)
+        cloud = FakeCloud()
+        cloud.fail_read.add(5)
+        target = weights(30,20)
+        self.assertEqual(self.publisher(cloud).apply(body(target)), (200, {"weights":target}))
+        self.assertEqual(len(cloud.writes),2)
 
-class GateAndCoordinator:
-    def __init__(self, directory: str, backend: FakeAliDNS):
-        self.gate_path = pathlib.Path(directory) / "rollout-enabled"
-        self.gate_path.write_bytes(b"enabled\n")
-        self.gate_path.chmod(0o444)
-        self.gate = adapter.AdministratorEnableFile(
-            self.gate_path, root_uid=pathlib.Path(directory).stat().st_uid
-        )
-        self.backend = adapter.AliDNSBackend(
-            backend, models=MODELS, primary_health=lambda: True, secondary_health=lambda: True
-        )
-        ledger = controller.SqliteReplayLedger(pathlib.Path(directory) / "replay.sqlite3")
-        self.coordinator = adapter.MonotonicAdjustmentCoordinator(self.backend, ledger)
-        self.application = adapter.RolloutApplication(self.gate, self.coordinator)
+    def test_partial_write_recovers_only_owned_states(self):
+        self.cloud.fail_before.add(2)
+        self.assertEqual(self.writer.apply(body(weights(30,20))), (502, {"error":"primary_restored"}))
+        self.assertEqual(self.cloud.states[-1],adapter.PRIMARY_ONLY)
+        conflict=FakeCloud()
+        conflict.before_read=lambda i: setattr(conflict.rows["115"],"weight",19) if i==4 else None
+        self.assertEqual(self.publisher(conflict).apply(body(weights(30,20)))[0],409)
+        self.assertEqual(len(conflict.writes),1)
+        failed=FakeCloud()
+        failed.fail_before.update([2,3])
+        self.assertEqual(self.publisher(failed).apply(body(weights(30,20)))[1]["error"],"recovery_unverified")
 
-    @staticmethod
-    def headers(body: bytes) -> dict[str, list[str]]:
-        return {
-            "content-type": ["application/json"],
-            "content-length": [str(len(body))],
-        }
+    def test_restart_replay_and_concurrent_conflict(self):
+        request = body(weights(20,20))
+        self.assertEqual(self.writer.apply(request)[0],200)
+        self.assertEqual(self.publisher(self.cloud).apply(request)[1]["error"],"request_replayed")
+        cloud=FakeCloud()
+        with concurrent.futures.ThreadPoolExecutor(2) as pool:
+            results = list(pool.map(self.publisher(cloud).apply, [body(weights(25,15)),body(weights(10,20))]))
+        self.assertCountEqual([r[0] for r in results],[200,409])
+        # Same 115 share, different 120 share must also fail compare-and-swap.
+        self.assertEqual(self.writer.apply(body(weights(30,5),weights(20,10)))[0],409)
 
-    def apply(self, expected: int, target: int, request_id: str):
-        body = json.dumps(
-            {
-                "expected": expected,
-                "secondaryPercent": target,
-                "requestId": request_id,
-            },
-            separators=(",", ":"),
-        ).encode()
-        return self.application.dispatch(
-            "POST", "/apply", 65532, self.headers(body), body
-        )
+    def test_exact_owner_across_broad_or_incomplete_provider_pages(self):
+        other = [Obj(rr=f"token-other-{i}", record_id=f"other-{i}") for i in range(35)]
+        records = [*other, *self.cloud.rows.values()]
+        pages = [records[:36], records[36:]]
 
+        def describe(req):
+            batch = pages[req.page_number - 1] if req.page_number <= len(pages) else []
+            return Obj(body=Obj(total_count=38, domain_records=Obj(record=batch)))
 
-class AdapterProtocolTests(unittest.TestCase):
-    def test_missing_enable_file_is_locked_and_status_has_exact_shape(self):
-        with tempfile.TemporaryDirectory() as directory:
-            path = pathlib.Path(directory) / "missing"
-            gate = adapter.AdministratorEnableFile(path, root_uid=pathlib.Path(directory).stat().st_uid)
-            app = adapter.RolloutApplication(gate, object())
-            self.assertEqual(
-                app.dispatch("GET", "/status", 65532),
-                (200, {"enabled": False}),
-            )
-            body = json.dumps(
-                {"expected": 0, "secondaryPercent": 10, "requestId": UUID1}
-            ).encode()
-            self.assertEqual(
-                app.dispatch(
-                    "POST",
-                    "/apply",
-                    65532,
-                    GateAndCoordinator.headers(body),
-                    body,
-                ),
-                (423, {"error": "disabled"}),
-            )
+        self.cloud.describe_domain_records = describe
+        self.assertEqual(adapter.allocation(self.writer.backend.read()), START)
+        self.assertEqual(self.writer.apply(body(weights(30,20)))[0],200)
+        self.assertEqual({w[0] for w in self.cloud.writes},{"47","120"})
+        pages[0][0] = Obj(rr="token", record_id="unknown")
+        with self.assertRaises(adapter.Conflict):
+            self.writer.backend.read()
+        pages[0][0] = other[0]
+        pages[1].pop()
+        with self.assertRaises(adapter.Conflict):
+            self.writer.backend.read()
 
-    def test_only_uid_65532_can_read_status_or_apply(self):
-        with tempfile.TemporaryDirectory() as directory:
-            path = pathlib.Path(directory) / "enabled"
-            path.write_bytes(b"enabled\n")
-            path.chmod(0o444)
-            gate = adapter.AdministratorEnableFile(
-                path, root_uid=pathlib.Path(directory).stat().st_uid
-            )
-            app = adapter.RolloutApplication(gate, object())
-            self.assertEqual(
-                app.dispatch("GET", "/status", 1000),
-                (403, {"error": "forbidden"}),
-            )
+    def test_permissions_and_admin_enable_file(self):
+        gate = self.directory / "gate"
+        check=lambda:adapter.enabled(gate,self.directory.stat().st_uid)
+        self.assertFalse(check())
+        gate.write_bytes(b"enabled\n")
+        gate.chmod(0o444)
+        self.assertTrue(check())
+        gate.chmod(0o666)
+        self.assertFalse(check())
+        gate.unlink()
+        gate.symlink_to(self.directory/"other")
+        self.assertFalse(check())
+        handler=Obj(peer_uid=1, path="/apply", _reply=lambda status,body:status)
+        self.assertEqual(adapter.Handler.do_POST(handler),403)
+        handler.peer_uid=65532
+        with patch.object(adapter,"enabled",return_value=False):
+            self.assertEqual(adapter.Handler.do_POST(handler),423)
+        handler.headers=Obj(get_all=lambda k, default=[]: ["12","12"] if k=="Content-Length" else [])
+        handler.rfile=io.BytesIO(b"")
+        with patch.object(adapter,"enabled",return_value=True):
+            self.assertEqual(adapter.Handler.do_POST(handler),400)
 
-    def test_apply_accepts_any_integer_percentage_from_zero_through_99(self):
-        for expected, target, request_id in ((0, 10, UUID1), (10, 99, UUID2), (99, 0, UUID1)):
-            valid = json.dumps(
-                {
-                    "expected": expected,
-                    "secondaryPercent": target,
-                    "requestId": request_id,
-                }
-            ).encode()
-            self.assertEqual(
-                adapter._parse_apply_body(valid), (expected, target, request_id)
-            )
-        for value in (
-            {"expected": 100, "secondaryPercent": 0, "requestId": UUID1},
-            {"expected": 10, "secondaryPercent": 100, "requestId": UUID1},
-            {"expected": 10, "secondaryPercent": 0, "requestId": "not-a-uuid"},
-            {"expected": True, "secondaryPercent": 10, "requestId": UUID1},
-            {
-                "expected": 0,
-                "secondaryPercent": 10,
-                "requestId": UUID1,
-                "domain": "other.example",
-            },
-        ):
-            with self.subTest(value=value), self.assertRaises(ValueError):
-                adapter._parse_apply_body(json.dumps(value).encode())
-
-    def test_duplicate_json_keys_and_non_json_content_type_are_rejected(self):
-        with tempfile.TemporaryDirectory() as directory:
-            fake = FakeAliDNS()
-            setup = GateAndCoordinator(directory, fake)
-            body = (
-                b'{"expected":0,"expected":10,"secondaryPercent":10,'
-                b'"requestId":"' + UUID1.encode() + b'"}'
-            )
-            self.assertEqual(
-                setup.application.dispatch(
-                    "POST",
-                    "/apply",
-                    65532,
-                    {"content-type": ["text/plain"], "content-length": [str(len(body))]},
-                    body,
-                ),
-                (400, {"error": "invalid_request"}),
-            )
-            self.assertEqual(
-                setup.application.dispatch(
-                    "POST",
-                    "/apply",
-                    65532,
-                    {"content-type": ["application/json"], "content-length": [str(len(body))]},
-                    body,
-                ),
-                (400, {"error": "invalid_request"}),
-            )
-            self.assertEqual(fake.mutation_calls(), [])
-
-
-class SimulatedAliDNSWrites(unittest.TestCase):
-    def test_initial_rollout_changes_only_the_two_preprovisioned_records(self):
-        with tempfile.TemporaryDirectory() as directory:
-            fake = FakeAliDNS()
-            setup = GateAndCoordinator(directory, fake)
-            status, payload = setup.apply(0, 10, UUID1)
-        self.assertEqual(status, 200)
-        self.assertEqual(payload, {"secondaryPercent": 10, "primaryPercent": 90})
-        self.assertEqual(
-            fake.mutation_calls(),
-            ["set_weight", "set_status"],
-        )
-        self.assertEqual(fake.records[0].status, "Enable")
-        self.assertEqual(fake.records[0].weight, 90)
-        self.assertEqual(fake.records[1].status, "Enable")
-        self.assertEqual(fake.records[1].weight, 10)
-        self.assertTrue(fake.weighted)
-
-    def test_rollback_works_without_a_candidate_health_dependency(self):
-        with tempfile.TemporaryDirectory() as directory:
-            fake = FakeAliDNS(secondary_enabled=True, primary_weight=90)
-            setup = GateAndCoordinator(directory, fake)
-            setup.backend.secondary_health = lambda: False
-            status, payload = setup.apply(10, 0, UUID1)
-        self.assertEqual(status, 200)
-        self.assertEqual(payload, {"secondaryPercent": 0, "primaryPercent": 100})
-        self.assertEqual(fake.records[0].status, "Enable")
-        self.assertEqual(fake.records[0].weight, 100)
-        self.assertEqual(fake.records[1].status, "Disable")
-
-    def test_unhealthy_candidate_blocks_increases_without_mutation(self):
-        with tempfile.TemporaryDirectory() as directory:
-            fake = FakeAliDNS(secondary_enabled=True, primary_weight=90)
-            setup = GateAndCoordinator(directory, fake)
-            setup.backend.secondary_health = lambda: False
-            self.assertEqual(setup.apply(10, 20, UUID1)[0], 409)
-            self.assertEqual(fake.mutation_calls(), [])
-
-    def test_primary_health_is_required_before_any_dns_mutation(self):
-        with tempfile.TemporaryDirectory() as directory:
-            fake = FakeAliDNS(secondary_enabled=True, primary_weight=90)
-            gate_path = pathlib.Path(directory) / "enabled"
-            gate_path.write_bytes(b"enabled\n")
-            gate_path.chmod(0o444)
-            backend = adapter.AliDNSBackend(
-                fake, models=MODELS, primary_health=lambda: False
-            )
-            coordinator = controller.AdjustmentCoordinator(
-                backend,
-                controller.SqliteReplayLedger(pathlib.Path(directory) / "replay.sqlite3"),
-            )
-            app = adapter.RolloutApplication(
-                adapter.AdministratorEnableFile(
-                    gate_path, root_uid=pathlib.Path(directory).stat().st_uid
-                ),
-                coordinator,
-            )
-            body = json.dumps(
-                {"expected": 10, "secondaryPercent": 0, "requestId": UUID1}
-            ).encode()
-            status, payload = app.dispatch(
-                "POST",
-                "/apply",
-                65532,
-                GateAndCoordinator.headers(body),
-                body,
-            )
-        self.assertEqual(status, 409)
-        self.assertEqual(payload, {"error": "precondition_failed"})
-        self.assertEqual(fake.mutation_calls(), [])
-
-    def test_wrong_ttl_or_weighting_off_is_a_hard_precondition(self):
-        bad_records = [
-            record(
-                adapter.PRIMARY_RECORD_ID,
-                "47.110.67.161",
-                status="Enable",
-                weight=100,
-                ttl=601,
-            ),
-            record(
-                adapter.SECONDARY_RECORD_ID,
-                "115.29.224.174",
-                status="Disable",
-                weight=10,
-            ),
-        ]
-        polling_records = [
-            record(
-                adapter.PRIMARY_RECORD_ID,
-                "47.110.67.161",
-                status="Enable",
-                weight=100,
-                lba_status=False,
-            ),
-            record(
-                adapter.SECONDARY_RECORD_ID,
-                "115.29.224.174",
-                status="Disable",
-                weight=10,
-                lba_status=False,
-            ),
-        ]
-        conflicting_records = [
-            record(
-                adapter.PRIMARY_RECORD_ID,
-                "47.110.67.161",
-                status="Enable",
-                weight=100,
-            ),
-            record(
-                adapter.SECONDARY_RECORD_ID,
-                "115.29.224.174",
-                status="Disable",
-                weight=10,
-            ),
-            record(
-                "unrelated-id",
-                "115.29.224.174",
-                status="Disable",
-                weight=10,
-                line="cn",
-            ),
-        ]
-        wrong_id_records = [
-            record(
-                "not-the-primary-record",
-                "47.110.67.161",
-                status="Enable",
-                weight=100,
-            ),
-            record(
-                adapter.SECONDARY_RECORD_ID,
-                "115.29.224.174",
-                status="Disable",
-                weight=10,
-            ),
-        ]
-        for fake in (
-            FakeAliDNS(records=bad_records),
-            FakeAliDNS(weighted=False),
-            FakeAliDNS(records=polling_records),
-            FakeAliDNS(records=conflicting_records),
-            FakeAliDNS(records=wrong_id_records),
-        ):
-            with self.subTest(fake=fake):
-                with tempfile.TemporaryDirectory() as directory:
-                    setup = GateAndCoordinator(directory, fake)
-                    status, payload = setup.apply(0, 10, UUID1)
-                self.assertEqual(status, 409)
-                self.assertEqual(payload, {"error": "precondition_failed"})
-                self.assertEqual(fake.mutation_calls(), [])
-
-    def test_sdk_response_loss_is_resolved_by_readback(self):
-        with tempfile.TemporaryDirectory() as directory:
-            fake = FakeAliDNS(fail_after={"set_status"})
-            setup = GateAndCoordinator(directory, fake)
-            status, payload = setup.apply(0, 10, UUID1)
-        self.assertEqual(status, 200)
-        self.assertEqual(payload, {"secondaryPercent": 10, "primaryPercent": 90})
-        self.assertEqual(fake.records[1].status, "Enable")
-
-    def test_positive_share_changes_are_monotonic_and_stay_within_endpoints(self):
-        for current, target, primary_weight, secondary_weight in (
-            (0, 99, 100, 10),
-            (10, 20, 90, 10),
-            (20, 10, 80, 20),
-            (10, 99, 90, 10),
-            (99, 1, 1, 99),
-        ):
-            with self.subTest(current=current, target=target):
-                with tempfile.TemporaryDirectory() as directory:
-                    fake = FakeAliDNS(
-                        secondary_enabled=current > 0,
-                        primary_weight=primary_weight,
-                        secondary_weight=secondary_weight,
-                    )
-                    setup = GateAndCoordinator(directory, fake)
-                    status, payload = setup.apply(current, target, UUID1)
-                self.assertEqual(status, 200)
-                self.assertEqual(
-                    payload,
-                    {
-                        "secondaryPercent": target,
-                        "primaryPercent": 100 - target,
-                    },
-                )
-                observed = [float(current), *fake.allocation_history]
-                if target > current:
-                    self.assertEqual(observed, sorted(observed))
-                else:
-                    self.assertEqual(observed, sorted(observed, reverse=True))
-                self.assertTrue(all(min(current, target) <= x <= max(current, target) for x in observed))
-
-    def test_noop_at_current_share_returns_success_without_dns_writes(self):
-        with tempfile.TemporaryDirectory() as directory:
-            fake = FakeAliDNS(
-                secondary_enabled=True,
-                primary_weight=80,
-                secondary_weight=20,
-            )
-            setup = GateAndCoordinator(directory, fake)
-            status, payload = setup.apply(20, 20, UUID1)
-        self.assertEqual(status, 200)
-        self.assertEqual(payload, {"secondaryPercent": 20, "primaryPercent": 80})
-        self.assertEqual(fake.mutation_calls(), [])
-
-    def test_partial_positive_weight_write_recovers_primary_only(self):
-        with tempfile.TemporaryDirectory() as directory:
-            fake = FakeAliDNS(
-                secondary_enabled=True,
-                primary_weight=90,
-                secondary_weight=10,
-                fail_after={"set_weight"},
-            )
-            setup = GateAndCoordinator(directory, fake)
-            status, payload = setup.apply(10, 20, UUID1)
-        self.assertEqual(status, 502)
-        self.assertEqual(payload, {"error": "primary_restored"})
-        self.assertEqual(fake.records[0].status, "Enable")
-        self.assertEqual(fake.records[0].weight, 100)
-        self.assertEqual(fake.records[1].status, "Disable")
-
-    def test_each_write_rechecks_the_live_cas_state_before_mutating(self):
-        with tempfile.TemporaryDirectory() as directory:
-            fake = FakeAliDNS()
-            setup = GateAndCoordinator(directory, fake)
-            state = setup.backend.read_state()
-            fake.records[0].weight = 80
-            with self.assertRaises(adapter.AdapterFailure):
-                setup.backend.write_allocation(10, state)
-        self.assertEqual(fake.mutation_calls(), [])
-
-    def test_concurrent_changes_use_live_cas_and_serialize(self):
-        with tempfile.TemporaryDirectory() as directory:
-            fake = FakeAliDNS(
-                secondary_enabled=True,
-                primary_weight=90,
-                secondary_weight=10,
-            )
-            setup = GateAndCoordinator(directory, fake)
-            requests = ((10, 20, UUID1), (10, 30, UUID2))
-            with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
-                results = list(pool.map(lambda item: setup.apply(*item), requests))
-        self.assertCountEqual([status for status, _payload in results], [200, 409])
-        self.assertIn(fake.records[1].weight, {20, 30})
-        self.assertEqual(fake.records[0].weight + fake.records[1].weight, 100)
-
-    def test_disable_response_loss_finishes_primary_weight_restore_before_ack(self):
-        with tempfile.TemporaryDirectory() as directory:
-            fake = FakeAliDNS(
-                secondary_enabled=True,
-                primary_weight=90,
-                fail_after={"set_status"},
-            )
-            setup = GateAndCoordinator(directory, fake)
-            status, payload = setup.apply(10, 0, UUID1)
-        self.assertEqual(status, 200)
-        self.assertEqual(payload, {"secondaryPercent": 0, "primaryPercent": 100})
-        self.assertEqual(fake.records[0].weight, 100)
-        self.assertEqual(fake.records[1].status, "Disable")
-
-    def test_replay_and_cas_conflict_never_repeat_a_write(self):
-        with tempfile.TemporaryDirectory() as directory:
-            fake = FakeAliDNS()
-            setup = GateAndCoordinator(directory, fake)
-            first = setup.apply(0, 10, UUID1)
-            call_count = len(fake.mutation_calls())
-            replay = setup.apply(0, 10, UUID1)
-            conflict = setup.apply(0, 10, UUID2)
-        self.assertEqual(first[0], 200)
-        self.assertEqual(replay, (409, {"error": "request_replayed"}))
-        self.assertEqual(conflict, (409, {"error": "state_changed"}))
-        self.assertEqual(len(fake.mutation_calls()), call_count)
-
-    def test_preflight_scopes_and_never_calls_create_or_weight_toggle(self):
-        with tempfile.TemporaryDirectory() as directory:
-            fake = FakeAliDNS()
-            setup = GateAndCoordinator(directory, fake)
-            status, _payload = setup.apply(0, 10, UUID1)
-        self.assertEqual(status, 200)
-        called = {name for name, _identity, _value in fake.calls}
-        self.assertEqual(
-            called,
-            {"read_records", "set_weight", "set_status"},
-        )
-
-
-if __name__ == "__main__":
-    unittest.main()
+    def test_triple_preview_requires_both_node_values_and_never_applies(self):
+        s={"primary":controller.PRIMARY_ADDRESS,"weighted":True,"ttl":600,"primaryOnly":False,
+           "primaryPercent":60,"secondaryPercent":30,"secondaryEnabled":True,"wrqPercent":10,
+           "wrqEnabled":True,"weights":START,"observedAt":1000,"error":None}
+        p=self.directory/"status.json"
+        p.write_text(json.dumps(s))
+        preview=lambda v:controller.preview_response(json.dumps(v).encode(),p,1001)
+        result=preview({"expected":START,"target":weights(20,5)})
+        self.assertEqual(result[0],200)
+        self.assertTrue(result[1]["locked"])
+        self.assertEqual(preview({"expected":weights(30,20),"target":weights(20,5)})[0],409)
+        self.assertEqual(preview({"expected":30,"secondaryPercent":5})[0],409)
+        self.assertEqual(preview({"expected":START,"target":weights(50,50)})[0],400)
+        self.assertEqual(self.cloud.writes,[])

@@ -30,6 +30,14 @@ weight state produce null percentages and a fixed error tag. Error tags are
 limited to `sdk_unavailable`, `credential_unavailable`, `permission_denied`,
 `api_unavailable`, and `state_ambiguous`.
 
+The three allowed default-line A values are 47, 115 and WRQ (120).
+`wrqPercent` and `wrqEnabled` describe the third record. Only three distinct
+unlocked records at TTL 600, with 47 active and effective weights summing
+to 100, produce the `weights` map for manual adjustment. Disabled records
+have effective weight zero. Other totals can be displayed as normalized
+percentages but are not writable. The independent publisher verifies all
+three pinned record IDs before each write; snapshots contain no IDs.
+
 ## Deploy
 
 The unit files remain in this directory and are linked into systemd:

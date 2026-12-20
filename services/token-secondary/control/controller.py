@@ -100,6 +100,15 @@ def _number(value: Any) -> float | None:
     return result
 
 
+NODES = ("47", "115", "120")
+
+
+def valid_weights(value: Any) -> bool:
+    return (isinstance(value, dict) and set(value) == set(NODES)
+            and all(type(n) is int and 0 <= n <= 100 for n in value.values())
+            and value["47"] > 0 and sum(value.values()) == 100)
+
+
 def validate_snapshot(
     snapshot: Mapping[str, Any], now_ms: int | None = None
 ) -> dict[str, Any]:
@@ -128,6 +137,18 @@ def validate_snapshot(
         raise SnapshotFailure("snapshot_ambiguous")
     if not (0 <= primary_percent <= 100 and 0 <= secondary_percent <= 100):
         raise SnapshotFailure("snapshot_ambiguous")
+    if "wrqPercent" in snapshot or "weights" in snapshot:
+        weights = snapshot.get("weights")
+        if (not valid_weights(weights) or not weighted or snapshot.get("ttl") != 600
+                or weights["47"] != primary_percent or weights["115"] != secondary_percent
+                or weights["120"] != _number(snapshot.get("wrqPercent"))
+                or snapshot.get("wrqEnabled") is not (weights["120"] > 0)
+                or secondary_enabled != (weights["115"] > 0)
+                or primary_only != (weights["47"] == 100)):
+            raise SnapshotFailure("snapshot_ambiguous")
+        return {"observedAt": observed, "weighted": True, "primaryOnly": primary_only,
+                "primaryPercent": primary_percent, "secondaryPercent": secondary_percent,
+                "wrqPercent": weights["120"], "weights": weights}
     if abs(primary_percent + secondary_percent - 100) > _PERCENT_TOLERANCE:
         raise SnapshotFailure("snapshot_ambiguous")
     secondary_is_active = secondary_percent > _PERCENT_TOLERANCE
@@ -163,20 +184,11 @@ def _status_payload(snapshot_path: pathlib.Path | str, now_ms: int | None) -> di
     except SnapshotFailure as exc:
         payload["snapshotReason"] = exc.reason
         return payload
-    payload.update(
-        {
-            "snapshotAvailable": True,
-            "observedAt": current["observedAt"],
-            "weighted": current["weighted"],
-            "primaryOnly": current["primaryOnly"],
-            "primaryPercent": current["primaryPercent"],
-            "secondaryPercent": current["secondaryPercent"],
-        }
-    )
+    payload.update(current, snapshotAvailable=True)
     return payload
 
 
-def _parse_preview_body(raw: bytes) -> tuple[int, int]:
+def _parse_preview_body(raw: bytes) -> tuple[Any, Any]:
     if not raw or len(raw) > MAX_REQUEST_BYTES:
         raise ValueError("invalid body size")
     value = json.loads(
@@ -184,6 +196,10 @@ def _parse_preview_body(raw: bytes) -> tuple[int, int]:
         object_pairs_hook=_unique_object,
         parse_constant=_reject_json_constant,
     )
+    if isinstance(value, dict) and set(value) == {"expected", "target"}:
+        if not valid_weights(value["expected"]) or not valid_weights(value["target"]):
+            raise ValueError("invalid allocation")
+        return value["target"], value["expected"]
     if not isinstance(value, dict) or set(value) != {"secondaryPercent", "expected"}:
         raise ValueError("invalid shape")
     secondary = value["secondaryPercent"]
@@ -209,6 +225,11 @@ def preview_response(
     except SnapshotFailure as exc:
         status_code = 409 if exc.reason == "snapshot_stale" else 503
         return status_code, {"locked": True, "reason": exc.reason}
+    if "weights" in current or isinstance(expected, dict):
+        if current.get("weights") != expected:
+            return 409, {"locked": True, "reason": "state_changed"}
+        return 200, {"locked": True, "reason": "acceptance_required",
+                     "target": target, "expected": expected}
     observed_percent = current["secondaryPercent"]
     integer_percent = round(observed_percent)
     if abs(observed_percent - integer_percent) > _PERCENT_TOLERANCE:
