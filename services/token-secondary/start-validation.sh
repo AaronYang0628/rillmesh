@@ -8,6 +8,10 @@ ssh -T -oBatchMode=yes -oStrictHostKeyChecking=yes -oUpdateHostKeys=no \
     ecs-lc-99 'sh -se' <<'REMOTE'
 set -eu
 cd /etc/token-secondary
+if systemctl is-active --quiet token-secondary-direct.service; then
+    echo 'Direct testing is already active; refusing overlapping validation rules.' >&2
+    exit 1
+fi
 test "$(cat verification-source)" = "${SSH_CONNECTION%% *}"
 test -s public/fullchain.pem
 test -s public/privkey.pem
