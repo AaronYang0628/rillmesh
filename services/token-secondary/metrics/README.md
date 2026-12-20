@@ -40,8 +40,9 @@ the authenticated `/traffic/load.json` and `/traffic/primary-load.json`
 routes serve the projected metrics. The primary reports shared 443 TCP
 connections, not token HTTP requests. `memory.max=max` maps to zero as the
 unlimited sentinel; it is not a zero-byte cap.
-The service retains the last hour in RAM and `/run`; an interruption resets
-the chart. The cumulative gateway counters survive collector restarts only
+The service retains the last hour in RAM and `/run`. The secondary sampler
+restores its previous chart on restart and leaves a gap at the boundary.
+The cumulative gateway counters survive collector restarts only
 as long as the gateway process itself stays up.
 
 In addition to the 115 SSH stream the secondary sampler reads only
@@ -49,6 +50,15 @@ In addition to the 115 SSH stream the secondary sampler reads only
 restart boundaries. Upstream 5xx responses are counted only at the origin;
 local busy rejections, proxy errors and invalid compressed frames are distinct.
 An unavailable origin is reported as null, never a synthetic zero.
+
+`secondary-incidents.json` stores only numeric deltas of anomalous or
+incomplete intervals for up to 24 hours (9000 rows). Its columns are the
+sample end timestamp, admitted requests, completed encodings, edge and
+origin proxy errors, edge and origin busy rejections, upstream 5xx, and
+invalid compressed frames. Multiple errors in an interval do not identify
+individual failed requests. The file is restored on sampler restart and
+lost on host reboot. The authenticated `/traffic/incidents.json` route
+validates the schema independently of the live load snapshot.
 
 For updates restart only the affected sampler. Roll back the
 observer ConfigMap first if retiring the panel. Then disable the collector:
@@ -61,6 +71,7 @@ sudo systemctl disable --now token-secondary-metrics.service
 sudo rm -f /etc/systemd/system/token-secondary-metrics.service
 sudo systemctl daemon-reload
 rm -f /run/uptime-traffic/secondary-load.json
+rm -f /run/uptime-traffic/secondary-incidents.json
 ```
 
 Preserve the parent directory and the independent DNS and verification files.

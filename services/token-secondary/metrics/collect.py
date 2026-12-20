@@ -35,6 +35,79 @@ COUNTERS = {"requests": "relay_requests_total", "failures": "relay_failures_tota
 ORIGIN = {"originFailures": "relay_failures_total", "originRejected": "relay_rejected_total",
           "upstream": "relay_upstream_5xx_total", "invalid": "relay_invalid_total",
           "originLimit": "relay_limit", "originActive": "relay_inflight", "originStarted": "relay_started_ms"}
+INCIDENTS = RUNTIME / "secondary-incidents.json"
+DAY = 86_400_000
+EVENT_KEYS = ("at", "requests", "encoded", "failures", "originFailures",
+              "rejected", "originRejected", "upstream", "invalid")
+
+
+def read_previous(path):
+    try:
+        if path.is_symlink() or path.stat().st_size > 2_000_000:
+            return {}
+        value = json.loads(path.read_bytes())
+        return value if isinstance(value, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+class IncidentHistory:
+    """Only interval counters, never individual HTTP requests or error text."""
+
+    def __init__(self, stored, history, now):
+        self.since = now
+        self.at = 0
+        self.rows = []
+        if (type(stored.get("since")) is int and type(stored.get("at")) is int
+                and 0 < stored["since"] <= stored["at"] <= now
+                and isinstance(stored.get("events"), list)):
+            self.since = max(now - DAY, stored["since"])
+            for row in stored["events"]:
+                if (isinstance(row, list) and len(row) == len(EVENT_KEYS)
+                        and all(x is None or type(x) is int and 0 <= x <= 2**53-1 for x in row)
+                        and row[0] and self.since <= row[0] <= stored["at"]
+                        and (not self.rows or row[0] > self.rows[-1][0])):
+                    self.rows.append(row)
+            self.at = stored["at"]
+        for point in history:
+            self.add(point)
+
+    def add(self, point):
+        at = point["at"]
+        if at <= self.at:
+            return
+        if not self.at:
+            self.since = at
+        self.at = at
+        self.since = max(self.since, at - DAY)
+        row = [point[k] for k in EVENT_KEYS]
+        # Keep partial samples as evidence of a gap, never as false zeros.
+        if any(x != 0 for x in row[3:]):
+            self.rows.append(row)
+        while self.rows and self.rows[0][0] < self.since:
+            self.rows.pop(0)
+        if len(self.rows) > 9000:
+            self.rows = self.rows[-9000:]
+            self.since = self.rows[0][0]
+
+    def export(self):
+        return {"since": self.since, "at": self.at, "events": self.rows}
+
+
+def previous_history(output, now):
+    points = read_previous(output).get("history")
+    if not isinstance(points, list):
+        return []
+    keys = set(EVENT_KEYS) | {"available", "edge", "cpu", "rx", "tx", "active", "limit"}
+    history = []
+    for p in points[-360:]:
+        if (isinstance(p, dict) and set(p) == keys and type(p["at"]) is int
+                and now - 3_600_000 < p["at"] <= now
+                and (not history or history[-1]["at"] < p["at"])
+                and all(n is None or type(n) in (int, float) and 0 <= n <= 2**53-1 for n in p.values())
+                and all(p[k] is None or type(p[k]) is int for k in EVENT_KEYS)):
+            history.append(p)
+    return history
 
 
 def origin_metrics():
@@ -159,6 +232,10 @@ def main():
         raise RuntimeError("unsupported target")
     check_target(alias, address)
     prev, history = None, []
+    if fields is SECONDARY:
+        now = time.time_ns() // 1_000_000
+        history = previous_history(output, now)
+        incidents = IncidentHistory(read_previous(INCIDENTS), history, now)
     command = SSH + [alias, remote]
     with (BASE / program).open("rb") as source, subprocess.Popen(
             command, stdin=source, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as proc:
@@ -169,7 +246,11 @@ def main():
                 if fields is SECONDARY:
                     v.update(origin_metrics())
                 signal.alarm(0)
-                publish(snapshot(v, prev, history, time.time_ns() // 1_000_000), output)
+                data = snapshot(v, prev, history, time.time_ns() // 1_000_000)
+                publish(data, output)
+                if fields is SECONDARY:
+                    incidents.add(history[-1])
+                    publish(incidents.export(), INCIDENTS)
                 prev = v
         finally:
             proc.terminate()
