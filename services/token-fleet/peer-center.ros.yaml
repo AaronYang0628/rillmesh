@@ -1,0 +1,18 @@
+ROSTemplateFormatVersion: '2015-09-01'
+Description: '仅在 47 所属账号缺少专用身份时使用。创建空权限 RAM 用户并输出供成员账号核对的 ARN；不生成密码、AccessKey 或网络资源。'
+Resources:
+  Operator:
+    Type: ALIYUN::RAM::User
+    Properties:
+      UserName: traffic-vpc-ops
+      Comments: 'Traffic VPC operations; grant only explicitly approved member roles separately.'
+Outputs:
+  OperatorArn:
+    Description: '核对账号 UID 和用户名后，作为成员模板的 OperatorArn。'
+    Value:
+      Fn::Join:
+        - ''
+        - - 'acs:ram::'
+          - Ref: ALIYUN::TenantId
+          - ':user/'
+          - Fn::GetAtt: [Operator, UserName]
