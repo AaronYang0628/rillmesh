@@ -78,6 +78,23 @@ dedicated authorizations and closing their existing forwarding sessions.
    and the cloud snapshot and authenticated control UI show the authorized
    weights. A single response or an HTTP counter cannot verify the weights.
 
+## Compression threshold
+
+The 32 KiB build (`3896140` in docs) accepts up to 10 MiB on the same
+three JSON POST routes. Both loopback `/metrics` endpoints report
+`relay_threshold_bytes 32768` (origin `19842`, edge `19844`). Only completed
+encodings count toward `relay_encoded_total`; the threshold is the byte
+length of the entire unencoded JSON body, not a model token count.
+
+Before a binary change verify both mTLS returns and check `relay_inflight`
+on both hosts for a drained window. When lowering the minimum, deploy the
+origin **first** so the previous edge remains compatible. Verify its new
+minimum before updating the edge. Roll back with the checked
+`token-gateway.before-32k` copies in the opposite order: drain and restore
+the edge first, then the origin. Never pair a 32 KiB edge with a 128 KiB
+decoder. Recheck `verify-private.sh`, `verify-ingress.py --direct`, limits,
+and counters after activation. Process counters begin again at restart.
+
 ## Concurrent requests
 
 The initial canary setting was 16 (adjustable 8–24). The edge reports the effective
