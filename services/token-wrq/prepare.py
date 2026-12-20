@@ -70,7 +70,7 @@ def render(out, hostname, ingress):
                                "StateDirectory=token-wrq-limit\nStateDirectoryMode=0700\n"
                                "Environment=TOKEN_LIMIT_CONTROL=1 TOKEN_LIMIT_INSTANCE=wrq")
         emit(f"{machine}/token-wrq-{role}.service", unit + "\n[Install]\nWantedBy=multi-user.target\n")
-    emit("minipc/check-alias", template("check-alias"))
+    emit("minipc/check-alias", (HERE / "check-alias").read_text())
     emit("minipc/token-wrq-link@.service", template("token-secondary-link@.service"))
     emit("minipc/verify-private.sh", template("verify-private.sh"))
     verify = template("verify-ingress.py")
@@ -93,16 +93,10 @@ def render(out, hostname, ingress):
     emit("minipc/metrics/sample.sh", template("metrics/sample.sh"))
     emit("minipc/metrics/token-wrq-metrics.service", template("metrics/token-secondary-metrics.service"))
 
-    # Copy only reviewed source, never state, certificate material or a venv.
-    for name in ("alidns_hook.py", "alidns-hook.sh", "issue-renew.sh", "remote-clean-stage.sh",
-                 "remote-install.sh", "remote-new-csr.sh", "revoke-candidate.sh"):
-        text = template("acme/bin/" + name)
-        if name == "revoke-candidate.sh":
-            text = text.replace("REVOKE TOKEN SECONDARY", "REVOKE TOKEN WRQ")
-        emit("minipc/acme/bin/" + name, text.replace(" 115 ", " 120 ").replace("/115 ", "/120 "))
-    for ext in ("service", "timer"):
-        emit("minipc/acme/systemd/token-wrq-acme." + ext,
-             template("acme/systemd/token-secondary-acme." + ext))
+    # Only the CSR and install helpers. WRQ uses the HTTP-01 ClusterIssuer,
+    # not any AliDNS hooks, credentials, ACME state or private key from 115.
+    for name in ("remote-install.sh", "remote-new-csr.sh"):
+        emit("minipc/cert/" + name, template("acme/bin/" + name))
 
 
 if __name__ == "__main__":

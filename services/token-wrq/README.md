@@ -1,10 +1,11 @@
-# WRQ entry — offline onboarding
+# WRQ entry — directed acceptance, no public DNS allocation
 
 Candidate `ecs-wrq-99` → `root@120.55.74.105:22`, 2 vCPU, 2 GiB,
-nominal 3 Mbps. This directory prepares artifacts only. The environment
-administrator must first authorize the alias in the active 72602-minipc
-SSH contract. Do not start the units or connect before that. The presence
-of a local SSH stanza, known-host entry, or skill is not that authorization.
+nominal 3 Mbps. The alias is authorized for onboarding from 72602-minipc
+only. Verify `hostname`, `ssh -G ecs-wrq-99`, and `sh check-alias` first.
+The March 2027 public leaf was issued using a WRQ key and a dedicated
+CertificateRequest. Trust and credential files remain outside Git.
+Acceptance is independent of DNS publication.
 
 ## Build and review
 
@@ -30,19 +31,33 @@ TCP 80/443 directly and does not install redirection or test listeners.
 - New credentials only: independent minipc link CA, server/client leafs
   with `relay-origin.internal` / `relay-edge.internal` names, and two
   separate restricted forwarding keys. Keep private keys on their owners.
-  Issue `token.72602.space` on WRQ via its own CSR, ACME state and timer
-  on minipc, not the 115 leaf or renewal state. ACME requires separate
-  DNS-01 authorization and may only manage its own TXT challenge.
+  Restrict the `token-wrq` service account with `10-token-wrq.conf` and
+  one `restrict,port-forwarding,permitlisten=...` key per port. Validate
+  `sshd -t` and the effective root and service-account configurations before reload.
+  Issue `token.72602.space` via `certificate.py` on minipc. Only the CSR and
+  public chain cross hosts, not the WRQ private key. The existing HTTP-01
+  ClusterIssuer is used without a DNS challenge or any new A record.
 - Use `/etc/token-wrq` (0700), `/opt/token-wrq/candidate` (root owned),
   and `~/.local/state/token-wrq` (0700). The verification scripts and
-  `metrics` and `acme` trees belong under `services/token-wrq/` on minipc.
-  Create a dedicated Certbot venv at `acme/venv` before renewal checks.
+  `metrics` and `cert` trees belong under `services/token-wrq/` on minipc.
+  Install `token-wrq-cert.service` and `token-wrq-cert.timer` as system units.
+  The timer checks the pinned public certificate daily, starts renewal inside
+  30 days and refuses to restart an edge with in-flight requests. Check
+  `systemctl show token-wrq-cert.service -p Result -p ExecMainStatus` and the
+  WRQ CertificateRequest/Order in `application` if verification fails.
+  A failed Order must be investigated before starting another request.
+  To revoke, first drain WRQ, stop the timer and edge, then obtain explicit
+  approval to revoke **only** the WRQ leaf via its issuing ACME service with
+  its own key on WRQ. Do not revoke the Kubernetes or 115 certificates.
   Verify each unit with `systemd-analyze verify` on the relevant host.
 - Start the WRQ origin and its own control socket first. Loopback
   `19851` is the minipc TLS origin; `19852` is its metrics port.
   `token-wrq-link@19851` and `token-wrq-link@19855` are user units;
   restrict each key to its one loopback listener on WRQ. Both return
   to minipc port 19851. Validate both returns with `verify-private.sh`.
+  The optional `TestPrivateLink` requires `CANDIDATE_LINK_INSTANCE=wrq` on
+  both ends, a private fixture instead of the WRQ origin, and the public
+  listener stopped. Never run the fixture against another active origin.
 - The WRQ edge uses loopback `19843`/`19844` on a different machine
   from 115. Check `eth0` and cgroup v2 before using `metrics/sample.sh`.
   Only start the dedicated public listener after private link and TLS
@@ -57,6 +72,18 @@ TCP 80/443 directly and does not install redirection or test listeners.
 - The DNS writer pins exactly two records. Neither a third A record
   nor automatic publication is part of this bundle. Extend the reader,
   writer, pinned identities, rollback and UI together before adding DNS.
+
+## Verified deployment
+
+2026-12-20: gateway build `ef5abdf` (32 KiB) verified on both ends.
+Both SSH paths passed TLS 1.3 checks, the private fixture passed six
+parallel byte-integrity checks, SSE cancellation and non-replay. Strict
+directed HTTPS and HTTP redirect passed. The login page loaded 24
+same-origin browser resources with status 200; anonymous model discovery
+and WebSocket attempts returned 401. User login and live inference still
+require directed business acceptance. WRQ concurrency was changed from
+12 to 24 and acknowledged independently of the 115 revision. Use the
+authenticated observer to confirm the current runtime values.
 
 Before publication roll back only WRQ: stop its dedicated public listener,
 then its edge, metrics, user links, origin, socket and renewal timer. If

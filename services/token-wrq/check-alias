@@ -1,0 +1,22 @@
+#!/bin/sh
+set -eu
+test "$(hostname)" = 72602-minipc
+for user in root token-wrq; do
+    if [ "$user" = root ]; then
+        cfg=$(ssh -TG ecs-wrq-99)
+    else
+        cfg=$(ssh -TG -l token-wrq ecs-wrq-99)
+    fi
+    printf '%s\n' "$cfg" | awk -v expected="$user" '
+        $1=="hostname" { host=$2 }
+        $1=="port" { port=$2 }
+        $1=="user" { user=$2 }
+        $1=="stricthostkeychecking" { strict=$2 }
+        $1=="forwardagent" { agent=$2 }
+        $1~/^(localforward|remoteforward|proxycommand|proxyjump|hostkeyalias)$/ { bad=1 }
+        END {exit (bad || user!=expected || port!="22" || host!="120.55.74.105" ||
+                   (strict!="true" && strict!="yes") || agent!="no")}'
+done
+pin=$(ssh-keygen -F 120.55.74.105 -f "$HOME/.ssh/known_hosts" |
+    awk '$2=="ssh-ed25519"' | ssh-keygen -lf - | awk '{print $2}')
+test "$pin" = "SHA256:zVGpj3hc4IBWXTvnIgT1uDfbe210tWGJyD4LaS9OQhA"
