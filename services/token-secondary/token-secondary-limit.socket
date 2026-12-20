@@ -1,0 +1,11 @@
+[Unit]
+Description=Uptime local concurrency control for the paired gateway
+
+[Socket]
+ListenStream=/run/token-secondary-control/limit.sock
+Service=token-secondary-origin.service
+SocketMode=0600
+DirectoryMode=0755
+ExecStartPost=/usr/bin/install -m 0444 /etc/token-secondary/operator.sha256 /run/token-secondary-control/operator.sha256
+ExecStartPost=/usr/bin/setfacl -m u:65532:rw /run/token-secondary-control/limit.sock
+RemoveOnStop=yes

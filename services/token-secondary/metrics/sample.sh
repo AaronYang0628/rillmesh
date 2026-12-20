@@ -27,7 +27,7 @@ while :; do
         awk -v role="$role" '/^oom_kill / {print role "_killed",$2}' "$dir/memory.events"
     done
     curl -q -fsS --noproxy '*' --max-time 3 http://127.0.0.1:19844/metrics |
-        awk '/^relay_(requests|failures|encoded|plain_bytes|wire_bytes)_total [0-9]+$/ {print $1,$2}'
+        awk '/^relay_((requests|failures|encoded|plain_bytes|wire_bytes|rejected)_total|inflight|peak_hour|limit|started_ms) [0-9]+$/ {print $1,$2}'
     echo END
     sleep 10
 done

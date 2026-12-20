@@ -1,4 +1,5 @@
 """Stream numeric host metrics from one pinned SSH target per service."""
+import http.client
 import json
 import math
 import os
@@ -26,9 +27,35 @@ SECONDARY = COMMON | set("""
 directId
 direct_current direct_peak direct_max direct_killed relay_requests_total
 relay_failures_total relay_encoded_total relay_plain_bytes_total relay_wire_bytes_total
+relay_rejected_total relay_inflight relay_peak_hour relay_limit relay_started_ms
 """.split())
-COUNTERS = ("relay_requests_total", "relay_failures_total", "relay_encoded_total",
-            "relay_plain_bytes_total", "relay_wire_bytes_total")
+COUNTERS = {"requests": "relay_requests_total", "failures": "relay_failures_total",
+            "encoded": "relay_encoded_total", "plain": "relay_plain_bytes_total",
+            "wire": "relay_wire_bytes_total", "rejected": "relay_rejected_total"}
+ORIGIN = {"originFailures": "relay_failures_total", "originRejected": "relay_rejected_total",
+          "upstream": "relay_upstream_5xx_total", "invalid": "relay_invalid_total",
+          "originLimit": "relay_limit", "originActive": "relay_inflight", "originStarted": "relay_started_ms"}
+
+
+def origin_metrics():
+    # Only the fixed local peer sees upstream HTTP statuses. Missing values
+    # must not turn into a false zero or hide an otherwise healthy edge.
+    conn = http.client.HTTPConnection("127.0.0.1", 19842, timeout=2)
+    try:
+        conn.request("GET", "/metrics")
+        response = conn.getresponse()
+        raw = response.read(2049)
+        if response.status != 200 or len(raw) > 2048:
+            raise ValueError()
+        pairs = dict(line.split() for line in raw.decode("ascii").splitlines())
+        values = {key: int(pairs[name]) for key, name in ORIGIN.items()}
+        if any(not 0 <= n <= 2**53 - 1 for n in values.values()):
+            raise ValueError()
+        return values
+    except (ValueError, KeyError, OSError, http.client.HTTPException):
+        return dict.fromkeys(ORIGIN)
+    finally:
+        conn.close()
 
 
 def check_target(alias, address):
@@ -65,7 +92,9 @@ def snapshot(v, prev, history, at):
     if primary:
         point.update(connections=None, httpsIn=None, httpsOut=None)
     else:
-        point.update(requests=None, encoded=None, failures=None)
+        point.update(requests=None, encoded=None, failures=None, rejected=None,
+                     originRejected=None, originFailures=None, upstream=None, invalid=None,
+                     active=v["relay_inflight"], limit=v["relay_limit"])
     if prev:
         seconds = v["uptime"] - prev["uptime"]
         ticks = v["ticks"] - prev["ticks"]
@@ -75,11 +104,17 @@ def snapshot(v, prev, history, at):
             for direction in ("rx", "tx"):
                 if v[direction] >= prev[direction]:
                     point[direction] = round((v[direction]-prev[direction])*8/seconds/1e6, 3)
-            counters = ("connections", "bytesIn", "bytesOut") if primary else COUNTERS
-            names = ("connections", "httpsIn", "httpsOut") if primary else ("requests", "failures", "encoded")
-            if v["edgeId"] == prev["edgeId"] and all(v[k] >= prev[k] for k in counters):
-                for name, key in zip(names, counters):
+            counters = {"connections": "connections", "httpsIn": "bytesIn", "httpsOut": "bytesOut"} if primary else COUNTERS
+            if (v["edgeId"] == prev["edgeId"] and (primary or v["relay_started_ms"] == prev["relay_started_ms"])
+                    and all(v[k] >= prev[k] for k in counters.values())):
+                for name, key in counters.items():
+                    if name not in point:
+                        continue
                     point[name] = v[key] - prev[key]
+            if not primary and v["originStarted"] and v["originStarted"] == prev["originStarted"]:
+                for name in ("originRejected", "originFailures", "upstream", "invalid"):
+                    if v[name] >= prev[name]:
+                        point[name] = v[name] - prev[name]
     history[:] = [p for p in history if at-3600000 < p["at"] < at][-359:]
     history.append(point)
     data = {
@@ -92,7 +127,8 @@ def snapshot(v, prev, history, at):
     if primary:
         data["totals"] = {k: v[k] for k in PRIMARY - COMMON}
     else:
-        data["totals"] = {name: v[key] for name, key in zip(("requests","failures","encoded","plain","wire"), COUNTERS)}
+        data["totals"] = {name: v[key] for name, key in COUNTERS.items()}
+        data["totals"].update({k: v[k] for k in ORIGIN if k != "originStarted"}, peak=v["relay_peak_hour"])
         data["direct"] = {k: v["direct_"+k] for k in ("current", "peak", "max", "killed")}
     return data
 
@@ -130,6 +166,8 @@ def main():
             while True:
                 signal.alarm(35)
                 v = read_sample(proc.stdout, fields)
+                if fields is SECONDARY:
+                    v.update(origin_metrics())
                 signal.alarm(0)
                 publish(snapshot(v, prev, history, time.time_ns() // 1_000_000), output)
                 prev = v

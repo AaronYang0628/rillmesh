@@ -1,4 +1,15 @@
-# Token second entry — direct testing, no DNS publication
+# Token second entry — manual 90:10 DNS canary
+
+As of 2026-12-20 the operator completed an actual browser login, then
+published the weighted default A records from the AliDNS console. API
+readback: `47.110.67.161` ID `2084532536059148288` weight 90 and
+`115.29.224.174` ID `2134504684118425600` weight 10, both enabled, TTL 600.
+Both authorities returned the secondary independently. Check current
+identities and health before any new change. There is no automatic schedule.
+For rollback verify 47 is healthy and enabled, pause only the exact 115
+record in the console, check API, both authorities and public resolvers,
+and leave 115 running to drain DNS caches and ongoing streams. Never disable
+the weighted policy with both records enabled.
 
 Run from `72602-minipc` only. `sh check-alias` must succeed before a connection.
 Use only `ecs-lc-99` with the pinned SSH host key. Check the separate handoff in
@@ -62,12 +73,37 @@ dedicated authorizations and closing their existing forwarding sessions.
    other applications. It sends unauthenticated GETs, never API keys, inference
    requests, redirected OAuth traffic or session cookies. A login page check is
    not proof of an authenticated user session.
-5. Confirm both authoritative DNS servers, the cloud snapshot and the
-   authenticated control UI still show 47 as the sole active DNS destination.
-   Users who pin the domain to 115 only on their own device can connect
-   independently of public DNS. No DNS command is part of this handoff.
+5. Check that the two authorities each answer with one allowed address,
+   and the cloud snapshot and authenticated control UI show the authorized
+   weights. A single response or an HTTP counter cannot verify the weights.
 
-## Rollback before any release
+## Concurrent requests
+
+The current setting is 16 (adjustable 8–24). The edge reports the effective
+limit back to the origin over its existing mTLS tunnel every two seconds.
+Use `115 · 压缩` in Uptime to change it and verify both reported values;
+roll back by applying the previous limit. A 409 means stale state or no
+recent acknowledgement. No process restart is needed. The history retains
+events for an hour, totals reset per process. No new network port is opened.
+
+On minipc install `token-secondary-limit.socket` in `/etc/systemd/system`
+and `30-limit.conf` in `/etc/systemd/system/token-secondary-origin.service.d`.
+Before starting, provision `/etc/token-secondary/operator.sha256` as root,
+mode 0600, containing only the lowercase SHA-256 hex of the exact verified
+Kuma administrator username (UTF-8, no newline in hash input). Re-pin on
+administrator rename. This is an allowlist, not an authentication token.
+The socket publishes this identifier under `/run/token-secondary-control/`
+and grants only UID 65532 access to `limit.sock`. The origin receives the
+socket from systemd, keeps the revision in its private StateDirectory
+`/var/lib/token-secondary-limit/limit.json` and audits numeric changes in
+the service journal. Check `systemd-analyze verify`, `daemon-reload`, replace
+the paired binaries while the route is drained, start origin then edge and
+check the control readback, `verify-private.sh` and `verify-ingress.py --direct`.
+The installed `token-gateway.before-queue` supports hot limits but no
+burst queue; `token-gateway.before-limit` also requires reverting `30-limit.conf`,
+the socket, the secondary sampler and panel. Preserve the persisted state.
+
+## Service teardown only after verified DNS rollback and drain
 
 From `72602-minipc`, check the alias, disable the direct listener first and
 verify its private nft table is absent. Stop only candidate-owned
@@ -111,6 +147,7 @@ existing connections to drain before stopping the candidate.
 - The operator subsequently confirmed a successful streaming inference through
   the candidate and a Windows HTTPS check after direct testing was authorized.
   Both SNI routes passed verification before and after stopping the temporary
-  listener. Full OAuth completion was not exercised. There is no production
-  DNS writer installed: `control/` is an authenticated, write-locked preview.
-  Production activation requires separate acceptance and explicit authorization.
+  listener. The operator later confirmed a complete third-party sign-in
+  through 115. With the 16-request cap and bounded GET/HEAD queue, all 32
+  concurrent HTTP/2 health requests and 24 same-host login page resources
+  returned 200. Uptime DNS writes remain locked; the operator used AliDNS.

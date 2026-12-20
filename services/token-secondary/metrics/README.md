@@ -34,7 +34,7 @@ getfacl -np /run/uptime-traffic/primary-load.json
 ```
 
 The host requires `setfacl`. The directory is shared with the existing
-read-only snapshot timer. Only the owner and observer UID 65532 can read this
+read-only snapshot timer. Only the owner and observer UID 65532 can read these
 files. `load.cjs` rejects stale, nonnumeric or inconsistent snapshots. Only
 the authenticated `/traffic/load.json` and `/traffic/primary-load.json`
 routes serve the projected metrics. The primary reports shared 443 TCP
@@ -43,6 +43,12 @@ unlimited sentinel; it is not a zero-byte cap.
 The service retains the last hour in RAM and `/run`; an interruption resets
 the chart. The cumulative gateway counters survive collector restarts only
 as long as the gateway process itself stays up.
+
+In addition to the 115 SSH stream the secondary sampler reads only
+`http://127.0.0.1:19842/metrics` on minipc. The two processes have separate
+restart boundaries. Upstream 5xx responses are counted only at the origin;
+local busy rejections, proxy errors and invalid compressed frames are distinct.
+An unavailable origin is reported as null, never a synthetic zero.
 
 For updates restart only the affected sampler. Roll back the
 observer ConfigMap first if retiring the panel. Then disable the collector:
