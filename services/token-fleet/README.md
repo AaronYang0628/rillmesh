@@ -1,10 +1,10 @@
-# Traffic fleet — offline release
+# Traffic fleet — production management plane
 
 The snapshot timer executes the private checkout directly, and the preview unit
 binds its control directory. Develop in a separate worktree. **Merging into the
-operational checkout is a deployment.** Keep this release offline until the
-operator completes the 47/115/120 10:40:50 test. No test ratio is a deployment
-default. Read the then-current provider state at cutover.
+operational checkout is a deployment.** The management plane was deployed on
+2026-12-21. No test ratio is a deployment default. Read the current provider
+state at cutover. The L7 traffic path requires separate verification.
 
 ## Inventory and staging
 
@@ -59,7 +59,7 @@ new record ID to its staged node after checking the exact provider identity,
 address, type, line, weighting, TTL, status and all existing records. A controller
 release by itself must not publish or change any entry.
 
-## Offline validation and later coordinated cutover
+## Offline validation and coordinated cutover
 
 From this repository root:
 
@@ -69,7 +69,7 @@ python3 -IB -W error -m unittest discover -s services/token-secondary/control/te
 python3 -IB -W error -m unittest discover -s services/token-fleet -q
 ```
 
-The second suite renders seven staged bundles, checks their scripts and
+The controller suite renders seven staged bundles, checks their scripts and
 checksums, and tests fake provider transactions at every size from 3 to 10.
 Use the corresponding docs checkout's `scripts/token-traffic/README.md` for
 browser tests and standalone HTML demos. No installed writer or cloud key
@@ -93,7 +93,23 @@ is needed for these tests.
    records exist. Recover uncertain partial changes from the audited cloud
    state, not by blind retries.
 
+The first production fleet release pairs private `f844e13` with docs
+`50141bd` (`scripts/token-traffic/` only). Before this cutover the deployed
+collector and controller matched private `ec8a0eb`, and the 13 ConfigMap
+files matched docs `48ae51b`. These are recovery references for the original
+three records only. Do not reset an entire operational checkout: extract the
+specific files to a staging directory and verify them against the backup.
+
 ## Request-level balancing (offline prototype)
+
+115 and 120 are in the same region but distinct VPCs and vSwitches. During
+management cutover both directed private HTTPS checks timed out before TLS.
+The four existing SSH returns to minipc are not direct peer links. Verify
+nonconflicting routes, both security groups and a separately authenticated
+private channel to each actual worker before putting L7 on a public path.
+Do not target public SNI listeners or expose the loopback edge or metrics
+port. Verify the bypass first, then canary the lower-traffic front and
+observe real traffic before switching the second. Keep 47 on passthrough.
 
 `slb.py` reads local numeric fixtures and renders two inputs for the separate
 `scripts/token-gateway/cmd/traffic-slb` binary in the docs repository. No
