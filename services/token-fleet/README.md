@@ -66,6 +66,7 @@ From this repository root:
 ```sh
 python3 -IB -W error -m unittest discover -s services/uptime-traffic/tests -q
 python3 -IB -W error -m unittest discover -s services/token-secondary/control/tests -q
+python3 -IB -W error -m unittest discover -s services/token-fleet -q
 ```
 
 The second suite renders seven staged bundles, checks their scripts and
@@ -91,3 +92,33 @@ is needed for these tests.
    management software. Never install a smaller registry while additional
    records exist. Recover uncertain partial changes from the audited cloud
    state, not by blind retries.
+
+## Request-level balancing (offline prototype)
+
+`slb.py` reads local numeric fixtures and renders two inputs for the separate
+`scripts/token-gateway/cmd/traffic-slb` binary in the docs repository. No
+listener, SSH, credentials, AliDNS, installer or timer is involved. Use a
+private scratch directory, not the live runtime or installed checkout.
+
+```sh
+python3 -IB slb.py --output "$TMP/routes.json" routes --local 115
+python3 -IB slb.py --output "$TMP/state.json" state \
+  --policy "$TMP/policy.json" --metrics "$TMP/measurements"
+```
+
+`routes.json` contains only the membership, local worker (empty for an
+independent front) and the revision. The policy schema is
+`{"fleet":"<same revision>","weights":{"115":4,"120":5}}`. Supply every
+registered dedicated worker, never 47 or staged nodes. Relative weights
+0–100 are not DNS percentages. Set a worker to zero here before withdrawing
+it in DNS; DNS changes alone do not drain L7. Never let a change of DNS
+weights implicitly add a backend.
+
+State is a per-worker projection of the existing 10-second measurements:
+timestamp, weight, synchronized limit, larger in-flight gauge, host transmit
+kbps and planned kbps. Incomplete, stale or unsynchronized samples withdraw
+only that member. Do not send raw measurements, policy inputs, log files,
+inventory record IDs or credentials to a front. Distribution of the bounded
+state over independent authenticated channels and direct private peer links
+remains a separate acceptance task. The local L7 counters, original gateway
+rejections and application 5xx counts have different meanings.
