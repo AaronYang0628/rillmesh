@@ -4,10 +4,11 @@ As of 2026-12-20 the operator completed an actual browser login, then
 published the weighted default A records from the AliDNS console. API
 readback: `47.110.67.161` ID `2084532536059148288` weight 90 and
 `115.29.224.174` ID `2134504684118425600` weight 10, both enabled, TTL 600.
-Both authorities returned the secondary independently. Check current
-identities and health before any new change. There is no automatic schedule.
-For rollback verify 47 is healthy and enabled, pause only the exact 115
-record in the console, check API, both authorities and public resolvers,
+Both authorities returned the secondary independently. The operator later
+adjusted the weights to 80:20 from Uptime. Check current identities, weights
+and health before any new change. There is no automatic schedule.
+For rollback verify 47 is healthy and enabled, use the panel's rollback
+or pause only the exact 115 record in the console, check API, both authorities and public resolvers,
 and leave 115 running to drain DNS caches and ongoing streams. Never disable
 the weighted policy with both records enabled.
 
@@ -79,7 +80,7 @@ dedicated authorizations and closing their existing forwarding sessions.
 
 ## Concurrent requests
 
-The current setting is 16 (adjustable 8–24). The edge reports the effective
+The initial canary setting was 16 (adjustable 8–24). The edge reports the effective
 limit back to the origin over its existing mTLS tunnel every two seconds.
 Use `115 · 压缩` in Uptime to change it and verify both reported values;
 roll back by applying the previous limit. A 409 means stale state or no
@@ -150,4 +151,5 @@ existing connections to drain before stopping the candidate.
   listener. The operator later confirmed a complete third-party sign-in
   through 115. With the 16-request cap and bounded GET/HEAD queue, all 32
   concurrent HTTP/2 health requests and 24 same-host login page resources
-  returned 200. Uptime DNS writes remain locked; the operator used AliDNS.
+  returned 200. See `control/rollout-adapter-README.md` for the separately
+  authorized Uptime writer, verified 80:20 transition and manual rollback.

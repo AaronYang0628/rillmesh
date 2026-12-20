@@ -1,0 +1,98 @@
+#!/usr/bin/python3 -I
+"""One-time interactive provisioning. No DNS writes and no secrets in arguments."""
+import getpass
+import json
+import os
+from pathlib import Path
+import resource
+import socket
+import stat
+import subprocess
+import sys
+import warnings
+
+BASE = Path("/opt/token-secondary-control")
+KEY = Path("/etc/token-secondary/rollout-credentials.json")
+GATE = Path("/etc/token-secondary-control/rollout-enabled")
+UNIT = "token-secondary-rollout"
+
+
+def create(path, data, mode):
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    try:
+        with os.fdopen(fd, "wb") as file:
+            file.write(data)
+            file.flush()
+            os.fsync(file.fileno())
+            os.fchmod(file.fileno(), mode)
+    except BaseException:
+        path.unlink(missing_ok=True)
+        raise
+
+
+def main():
+    if os.geteuid() != 0 or socket.gethostname() != "72602-minipc":
+        raise SystemExit("Run on 72602-minipc with sudo.")
+    resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+    os.umask(0o077)
+    for directory, mode in ((KEY.parent, 0o700), (GATE.parent, 0o755)):
+        meta = directory.lstat()
+        if not stat.S_ISDIR(meta.st_mode) or meta.st_uid or stat.S_IMODE(meta.st_mode) != mode:
+            raise SystemExit("Unsafe provisioning directory.")
+    if sys.argv[1:] == ["--lock"]:
+        GATE.unlink(missing_ok=True)
+        subprocess.run(["/usr/bin/systemctl", "disable", "--now", UNIT+".socket"], check=True)
+        subprocess.run(["/usr/bin/systemctl", "stop", UNIT+".service"], check=True)
+        print("Uptime DNS publishing locked. DNS has not been changed.")
+        return
+    if sys.argv[1:] not in ([], ["--verify"]):
+        raise SystemExit("Use no arguments to provision, --verify to check, or --lock to disable.")
+    provision = not sys.argv[1:]
+    if provision and (not sys.stdin.isatty() or not sys.stdout.isatty()):
+        raise SystemExit("Interactive terminal required.")
+    if provision and GATE.exists():
+        raise SystemExit("Already unlocked. Use --verify or --lock.")
+    created = False
+    if provision and not KEY.exists():
+        warnings.simplefilter("error", getpass.GetPassWarning)
+        if input("Confirm dedicated domain-scoped RAM user (type YES): ") != "YES":
+            raise SystemExit("Canceled.")
+        kid = getpass.getpass("Dedicated AccessKey ID (hidden): ").strip()
+        secret = getpass.getpass("Dedicated AccessKey secret (hidden): ").strip()
+        if not all(v.isascii() and v.isprintable() and 12 <= len(v) <= 128 and " " not in v for v in (kid, secret)):
+            raise SystemExit("Invalid credential format.")
+        create(KEY, json.dumps({"access_key_id": kid, "access_key_secret": secret}).encode(), 0o600)
+        del kid, secret
+        created = True
+    try:
+        meta = KEY.lstat()
+        if not stat.S_ISREG(meta.st_mode) or meta.st_uid or meta.st_gid or stat.S_IMODE(meta.st_mode) != 0o600:
+            raise SystemExit("Invalid credential file ownership.")
+        subprocess.run([
+            "/usr/bin/systemd-run", "--wait", "--pipe", "--quiet", "--collect",
+            "-p", "DynamicUser=yes", "-p", "ProtectHome=yes", "-p", "LimitCORE=0",
+            "-p", "NoNewPrivileges=yes", "-p", "RuntimeMaxSec=45",
+            "-p", f"LoadCredential=alidns.json:{KEY}",
+            "-p", f"Environment=PYTHONPATH={BASE}/python",
+            "/usr/bin/python3", "-Bs", str(BASE/"alidns_adapter.py"), "--verify",
+        ], check=True)
+    except BaseException:
+        if created:
+            KEY.unlink(missing_ok=True)
+        raise SystemExit("Could not verify dedicated credentials or routing. No DNS change.") from None
+    if not provision:
+        return
+    if input("Enable manual Uptime publishing, without changing DNS now (type ENABLE): ") != "ENABLE":
+        raise SystemExit("Verified. Publishing remains locked.")
+    try:
+        subprocess.run(["/usr/bin/systemctl", "enable", "--now", UNIT+".socket"], check=True)
+        subprocess.run(["/usr/bin/systemctl", "restart", UNIT+".service"], check=True)
+        create(GATE, b"enabled\n", 0o444)
+    except BaseException:
+        GATE.unlink(missing_ok=True)
+        raise
+    print("Manual control enabled. Refresh Uptime; the current DNS allocation has not changed.")
+
+
+if __name__ == "__main__":
+    main()

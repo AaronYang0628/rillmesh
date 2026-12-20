@@ -1,5 +1,9 @@
 # Token secondary locked control
 
+This document covers the locked **preview socket only**. The separately
+deployed, authenticated manual writer has a different socket and service;
+see [rollout-adapter-README.md](rollout-adapter-README.md).
+
 This is a local-only, permanently locked preview service. The active HTTP
 handler has no AliDNS client, credentials, record identifiers, or write
 backend. `POST /apply` returns HTTP 423 unconditionally. The mockable adjustment

@@ -449,7 +449,7 @@ class SqliteReplayLedger:
         fd = self._open_private_file(self.database)
         os.close(fd)
         digest = hashlib.sha256(request_id.encode("ascii")).hexdigest()
-        with sqlite3.connect(self.database, timeout=10, isolation_level=None) as connection:
+        with contextlib.closing(sqlite3.connect(self.database, timeout=10, isolation_level=None)) as connection:
             connection.execute("PRAGMA synchronous=FULL")
             connection.execute(
                 "CREATE TABLE IF NOT EXISTS consumed "
