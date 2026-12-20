@@ -1,15 +1,12 @@
 # Token secondary locked control
 
-This document covers the locked **preview socket only**. Historical
-two-record examples below do not apply to the live three-record set.
-For three records, send `expected` and `target` maps with exact keys
-`47`, `115`, `120`, integer weights summing to 100 and 47 positive. A
-two-record preview cannot match a three-record snapshot. The separately
+This document covers the locked **preview socket only**. Use the
+[inventory and migration procedure](../../token-fleet/README.md). The separately
 deployed, authenticated manual writer has a different socket and service;
 see [rollout-adapter-README.md](rollout-adapter-README.md).
 
 This is a local-only, permanently locked preview service. The active HTTP
-handler has no AliDNS client, credentials, record identifiers, or write
+handler has no AliDNS client, credentials or write
 backend. `POST /apply` returns HTTP 423 unconditionally. The mockable adjustment
 coordinator is not constructed by the service and is exercised only by unit
 tests.
@@ -35,23 +32,23 @@ using a different UID cannot read status or obtain a preview.
 
 `GET /status` always reports `locked: true` and
 `reason: "acceptance_required"`. When the snapshot is fresh and unambiguous it
-also returns only its observation time, weighted/primary-only flags, and the
-two percentages. It never returns the snapshot's address, record IDs, values,
+also returns only its observation time, weighted/primary-only flags, inventory
+revision and weights. It never returns the snapshot's address, record IDs,
 credentials, SDK data, or errors. Snapshot freshness is five minutes; timestamps
 more than 30 seconds in the future, unknown/error states, inconsistent
 percentages, and malformed data fail closed.
 
-`POST /preview` accepts exactly:
+`POST /preview` for a fleet accepts `fleet`, `expected` and `target`.
+Use the current digest and every registered DNS ID. For example:
 
 ```json
-{"secondaryPercent": 20, "expected": 0}
+{"fleet":"<current revision>","expected":{"47":60,"115":30,"120":10},"target":{"47":10,"115":40,"120":50}}
 ```
 
-Both values must be JSON integers from 0 through 100. `expected` is compared
-with the current integer secondary percentage before a preview is returned.
-Non-integral live percentages fail with `state_unrepresentable`; a mismatch
-returns HTTP 409. A fresh, matching request returns the requested primary and
-secondary percentages with `locked: true` and `reason: "acceptance_required"`.
+Both maps require JSON integers from 0 through 100, totaling exactly 100
+with 47 positive. `expected` must equal the entire current allocation.
+Conflicts return HTTP 409. A matching request returns the two maps and
+revision with `locked: true` and `reason: "acceptance_required"`.
 It makes no changes. `POST /apply` ignores its body and always returns HTTP 423
 with `{"locked":true,"reason":"acceptance_required"}`.
 
@@ -62,9 +59,8 @@ The local official `alibabacloud_alidns20150109` SDK model for
 cannot create a default-disabled candidate record. The implementation contains
 no `AddDomainRecord` call and must never add one as a shortcut.
 
-Any later, separately authorized write adapter must first verify that exactly
-two pre-provisioned `token.72602.space` A records exist on the `default` line:
-one exact record for `47.110.67.161`, one for `115.29.224.174`; their identities,
+The separate write adapter must verify that the registered
+`token.72602.space` A records exist on the `default` line: their identities,
 values, TTL, enabled states, and absence of conflicting records must be checked
 through `DescribeDomainRecords`. The AliDNS weight feature must already be
 configured and reported enabled. The locked service cannot verify record
@@ -73,14 +69,11 @@ snapshot is not proof that these prerequisites hold.
 
 The official SDK exposes `UpdateDNSSLBWeight` for existing record IDs with
 weights 1–100, `SetDomainRecordStatus` to enable/disable an existing record,
-and `SetDNSSLBStatus` to switch weighting for a subdomain. A future adapter
-must not turn weighting on or create records implicitly: the two exact records
-and enabled weight policy are prerequisites. For an integer target from 1–99,
-weights can sum to 100; a 0% candidate must be disabled because
+and `SetDNSSLBStatus` to switch weighting for a subdomain. The writer
+does not turn weighting on or create records implicitly. A 0% node is disabled because
 `UpdateDNSSLBWeight` does not accept zero. Keep 47 enabled as the recovery
-anchor. Any future failure path must read back after an ambiguous API response,
-then restore and verify primary-only (`47` enabled, candidate disabled, primary
-weight 100). These SDK calls are not reachable from the active service.
+anchor. The publisher verifies ambiguous responses by readback and can
+restore the previous allocation. These SDK calls are not reachable from this service.
 
 The mock coordinator exercises serialized compare-and-swap, durable one-use
 request IDs, response-loss readback, and verified recovery to primary. Its

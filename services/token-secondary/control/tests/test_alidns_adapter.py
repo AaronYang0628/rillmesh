@@ -1,5 +1,6 @@
 """In-memory AliDNS responses only. Never construct a credentialed client."""
 import concurrent.futures
+from dataclasses import asdict
 import io
 import json
 from pathlib import Path
@@ -13,7 +14,10 @@ import uuid
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import alidns_adapter as adapter
 import controller
+from fleet import Fleet
 
+# Existing three-entry regressions must still run after a fourth record is registered.
+BASE = Fleet([asdict(n) for n in adapter.FLEET.nodes if n.id in {"47", "115", "120"}])
 
 def weights(b, c):
     return {"47": 100-b-c, "115": b, "120": c}
@@ -24,16 +28,18 @@ MODELS = Obj(DescribeDomainRecordsRequest=Obj, UpdateDNSSLBWeightRequest=Obj,
              SetDomainRecordStatusRequest=Obj)
 
 
-def body(target, expected=START):
-    return json.dumps({"target": target, "expected": expected, "requestId": str(uuid.uuid4())}).encode()
+def body(target, expected=START, inventory=BASE):
+    return json.dumps({"target": target, "expected": expected, "requestId": str(uuid.uuid4()),
+                       "fleet": inventory.revision}).encode()
 
 
 class FakeCloud:
-    def __init__(self, initial=START):
+    def __init__(self, initial=START, inventory=BASE):
+        self.inventory = inventory
         self.rows = {n: Obj(domain_name="72602.space", rr="token", line="default", type="A",
                             record_id=rid, value=ip, status="ENABLE" if initial[n] else "DISABLE",
                             weight=initial[n] or 7, locked=False, lba_status=True, ttl=600)
-                     for n, (ip, rid) in adapter.RECORDS.items()}
+                     for n, (ip, rid) in inventory.records.items()}
         self.writes = []
         self.states = []
         self.reads = 0
@@ -52,7 +58,7 @@ class FakeCloud:
                             domain_records=Obj(record=list(reversed(list(self.rows.values()))))))
 
     def write(self, req, attr):
-        node = next(n for n, (_, rid) in adapter.RECORDS.items() if rid == req.record_id)
+        node = next(n for n, (_, rid) in self.inventory.records.items() if rid == req.record_id)
         value = getattr(req, attr)
         self.writes.append((node, attr, value))
         if len(self.writes) in self.fail_before:
@@ -80,7 +86,7 @@ class TestPublishing(unittest.TestCase):
         self.writer = self.publisher(self.cloud)
 
     def publisher(self, cloud):
-        return adapter.Publisher(adapter.AliDNSBackend(cloud, MODELS), self.ledger,
+        return adapter.Publisher(adapter.AliDNSBackend(cloud, MODELS, cloud.inventory), self.ledger,
                                  lambda n: n not in self.down, lambda: True)
 
     def test_change_two_weights_keep_other_node_and_check_each_step(self):
@@ -142,7 +148,7 @@ class TestPublishing(unittest.TestCase):
         self.assertFalse(self.cloud.writes)
         self.down.remove("47")
         self.assertEqual(self.writer.apply(body(weights(0,0)))[0],200)
-        self.assertEqual(self.cloud.states[-1],adapter.PRIMARY_ONLY)
+        self.assertEqual(self.cloud.states[-1],weights(0, 0))
         self.writer.gate=lambda:False
         self.assertEqual(self.writer.apply(body(START,weights(0,0)))[0],423)
 
@@ -158,8 +164,8 @@ class TestPublishing(unittest.TestCase):
 
     def test_partial_write_recovers_only_owned_states(self):
         self.cloud.fail_before.add(2)
-        self.assertEqual(self.writer.apply(body(weights(30,20))), (502, {"error":"primary_restored"}))
-        self.assertEqual(self.cloud.states[-1],adapter.PRIMARY_ONLY)
+        self.assertEqual(self.writer.apply(body(weights(30,20))), (502, {"error":"previous_restored"}))
+        self.assertEqual(self.cloud.states[-1], START)
         conflict=FakeCloud()
         conflict.before_read=lambda i: setattr(conflict.rows["115"],"weight",19) if i==4 else None
         self.assertEqual(self.publisher(conflict).apply(body(weights(30,20)))[0],409)
@@ -225,10 +231,12 @@ class TestPublishing(unittest.TestCase):
     def test_triple_preview_requires_both_node_values_and_never_applies(self):
         s={"primary":controller.PRIMARY_ADDRESS,"weighted":True,"ttl":600,"primaryOnly":False,
            "primaryPercent":60,"secondaryPercent":30,"secondaryEnabled":True,"wrqPercent":10,
-           "wrqEnabled":True,"weights":START,"observedAt":1000,"error":None}
+           "wrqEnabled":True,"weights":START,"observedAt":1000,"error":None,
+           "enabled":dict.fromkeys(START,True),"shares":START,"fleet":BASE.revision}
         p=self.directory/"status.json"
         p.write_text(json.dumps(s))
-        preview=lambda v:controller.preview_response(json.dumps(v).encode(),p,1001)
+        preview=lambda v:controller.preview_response(json.dumps(
+            {**v, "fleet":BASE.revision} if "target" in v else v).encode(),p,1001,BASE)
         result=preview({"expected":START,"target":weights(20,5)})
         self.assertEqual(result[0],200)
         self.assertTrue(result[1]["locked"])

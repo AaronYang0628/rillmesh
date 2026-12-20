@@ -23,11 +23,14 @@ import socketserver
 import sqlite3
 import stat
 import struct
+import sys
 import threading
 import time
 from collections.abc import Callable, Iterator, Mapping
 from typing import Any, Protocol
 
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+from fleet import FLEET
 
 SOCKET_PATH = "/run/token-secondary-control/control.sock"
 SNAPSHOT_PATH = "/run/uptime-traffic/status.json"
@@ -100,17 +103,12 @@ def _number(value: Any) -> float | None:
     return result
 
 
-NODES = ("47", "115", "120")
-
-
-def valid_weights(value: Any) -> bool:
-    return (isinstance(value, dict) and set(value) == set(NODES)
-            and all(type(n) is int and 0 <= n <= 100 for n in value.values())
-            and value["47"] > 0 and sum(value.values()) == 100)
+NODES = FLEET.ids
+valid_weights = FLEET.valid_weights
 
 
 def validate_snapshot(
-    snapshot: Mapping[str, Any], now_ms: int | None = None
+    snapshot: Mapping[str, Any], now_ms: int | None = None, inventory=FLEET
 ) -> dict[str, Any]:
     """Return only the safe fields needed by status and preview."""
     now = time.time_ns() // 1_000_000 if now_ms is None else now_ms
@@ -128,6 +126,17 @@ def validate_snapshot(
         raise SnapshotFailure("snapshot_ambiguous")
     weighted = snapshot.get("weighted")
     primary_only = snapshot.get("primaryOnly")
+    if any(key in snapshot for key in ("weights", "fleet", "shares", "wrqPercent")):
+        weights = snapshot.get("weights")
+        enabled = snapshot.get("enabled")
+        if (snapshot.get("fleet") != inventory.revision or weighted is not True or snapshot.get("ttl") != 600
+                or not inventory.valid_weights(weights) or not inventory.valid_weights(snapshot.get("shares"))
+                or snapshot["shares"] != weights or primary_only is not (weights["47"] == 100)
+                or type(enabled) is not dict or enabled.keys() != weights.keys()
+                or any(enabled[k] is not (weights[k] > 0) for k in weights)):
+            raise SnapshotFailure("snapshot_ambiguous")
+        return {"observedAt": observed, "weighted": True, "primaryOnly": primary_only,
+                "fleet": inventory.revision, "weights": weights}
     secondary_enabled = snapshot.get("secondaryEnabled")
     if not all(type(value) is bool for value in (weighted, primary_only, secondary_enabled)):
         raise SnapshotFailure("snapshot_ambiguous")
@@ -137,18 +146,6 @@ def validate_snapshot(
         raise SnapshotFailure("snapshot_ambiguous")
     if not (0 <= primary_percent <= 100 and 0 <= secondary_percent <= 100):
         raise SnapshotFailure("snapshot_ambiguous")
-    if "wrqPercent" in snapshot or "weights" in snapshot:
-        weights = snapshot.get("weights")
-        if (not valid_weights(weights) or not weighted or snapshot.get("ttl") != 600
-                or weights["47"] != primary_percent or weights["115"] != secondary_percent
-                or weights["120"] != _number(snapshot.get("wrqPercent"))
-                or snapshot.get("wrqEnabled") is not (weights["120"] > 0)
-                or secondary_enabled != (weights["115"] > 0)
-                or primary_only != (weights["47"] == 100)):
-            raise SnapshotFailure("snapshot_ambiguous")
-        return {"observedAt": observed, "weighted": True, "primaryOnly": primary_only,
-                "primaryPercent": primary_percent, "secondaryPercent": secondary_percent,
-                "wrqPercent": weights["120"], "weights": weights}
     if abs(primary_percent + secondary_percent - 100) > _PERCENT_TOLERANCE:
         raise SnapshotFailure("snapshot_ambiguous")
     secondary_is_active = secondary_percent > _PERCENT_TOLERANCE
@@ -164,13 +161,13 @@ def validate_snapshot(
 
 
 def load_snapshot(
-    path: pathlib.Path | str = SNAPSHOT_PATH, now_ms: int | None = None
+    path: pathlib.Path | str = SNAPSHOT_PATH, now_ms: int | None = None, inventory=FLEET
 ) -> dict[str, Any]:
     try:
         snapshot = _read_json_file(pathlib.Path(path))
     except SnapshotFailure:
         raise
-    return validate_snapshot(snapshot, now_ms)
+    return validate_snapshot(snapshot, now_ms, inventory)
 
 
 def _status_payload(snapshot_path: pathlib.Path | str, now_ms: int | None) -> dict[str, Any]:
@@ -188,7 +185,7 @@ def _status_payload(snapshot_path: pathlib.Path | str, now_ms: int | None) -> di
     return payload
 
 
-def _parse_preview_body(raw: bytes) -> tuple[Any, Any]:
+def _parse_preview_body(raw: bytes, inventory) -> tuple[Any, Any]:
     if not raw or len(raw) > MAX_REQUEST_BYTES:
         raise ValueError("invalid body size")
     value = json.loads(
@@ -196,8 +193,10 @@ def _parse_preview_body(raw: bytes) -> tuple[Any, Any]:
         object_pairs_hook=_unique_object,
         parse_constant=_reject_json_constant,
     )
-    if isinstance(value, dict) and set(value) == {"expected", "target"}:
-        if not valid_weights(value["expected"]) or not valid_weights(value["target"]):
+    if isinstance(value, dict) and set(value) == {"expected", "target", "fleet"}:
+        if value["fleet"] != inventory.revision:
+            raise SnapshotFailure("state_changed")
+        if not inventory.valid_weights(value["expected"]) or not inventory.valid_weights(value["target"]):
             raise ValueError("invalid allocation")
         return value["target"], value["expected"]
     if not isinstance(value, dict) or set(value) != {"secondaryPercent", "expected"}:
@@ -215,13 +214,16 @@ def preview_response(
     raw: bytes,
     snapshot_path: pathlib.Path | str = SNAPSHOT_PATH,
     now_ms: int | None = None,
+    inventory=FLEET,
 ) -> tuple[int, dict[str, Any]]:
     try:
-        target, expected = _parse_preview_body(raw)
+        target, expected = _parse_preview_body(raw, inventory)
+    except SnapshotFailure:
+        return 409, {"locked": True, "reason": "state_changed"}
     except (UnicodeError, ValueError, json.JSONDecodeError):
         return 400, {"locked": True, "reason": "invalid_request"}
     try:
-        current = load_snapshot(snapshot_path, now_ms)
+        current = load_snapshot(snapshot_path, now_ms, inventory)
     except SnapshotFailure as exc:
         status_code = 409 if exc.reason == "snapshot_stale" else 503
         return status_code, {"locked": True, "reason": exc.reason}
@@ -229,7 +231,7 @@ def preview_response(
         if current.get("weights") != expected:
             return 409, {"locked": True, "reason": "state_changed"}
         return 200, {"locked": True, "reason": "acceptance_required",
-                     "target": target, "expected": expected}
+                     "target": target, "expected": expected, "fleet": inventory.revision}
     observed_percent = current["secondaryPercent"]
     integer_percent = round(observed_percent)
     if abs(observed_percent - integer_percent) > _PERCENT_TOLERANCE:

@@ -1,0 +1,176 @@
+#!/usr/bin/env python3
+"""Prepare a new, dedicated gateway offline. Never connects or modifies the input inventory."""
+import argparse
+from dataclasses import asdict
+import hashlib
+import ipaddress
+import json
+import os
+from pathlib import Path
+import re
+import sys
+
+SERVICES = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(SERVICES / "token-secondary/control"))
+from fleet import Fleet, load
+
+
+def stage(inventory, slot, address, mbps=3):
+    if not re.fullmatch(r"e(?:0[4-9]|[1-9][0-9])", slot):
+        raise ValueError("expected dedicated slot e04–e99")
+    return Fleet([*(asdict(n) for n in inventory.nodes),
+                  dict(id=slot, address=address, mode="relay", mbps=mbps,
+                       plannedMbps=mbps, recordId=None)])
+
+
+def render(inventory, slot, alias, hostname, fingerprint, ingress, out):
+    """A null recordId makes the node observable, never a DNS recipient."""
+    node = next((n for n in inventory.nodes if n.id == slot), None)
+    if not node or node.recordId is not None or not slot.startswith("e"):
+        raise ValueError("only a new, unregistered slot can be prepared")
+    if (not re.fullmatch(r"ecs-[a-z0-9][a-z0-9-]{0,30}-99", alias)
+            or alias in {"ecs-lc-99", "ecs-wrq-99"}):
+        raise ValueError("expected independent ECS alias")
+    if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9.-]{0,62}", hostname) or hostname in {"72602-minipc", "localhost"}:
+        raise ValueError("invalid edge hostname")
+    if not re.fullmatch(r"SHA256:[A-Za-z0-9+/]{43}", fingerprint):
+        raise ValueError("expected trusted ED25519 host fingerprint")
+    if ipaddress.IPv4Address(ingress) not in ipaddress.ip_network("10.43.0.0/16"):
+        raise ValueError("expected verified internal ingress")
+    base = 21000 + int(slot[1:]) * 10
+    origin, metrics, backup = base + 1, base + 2, base + 5
+    service = "token-" + slot
+    files = {}
+
+    def emit(path, content):
+        if path in files:
+            raise ValueError("duplicate output")
+        files[path] = content
+
+    # Generate units from typed values, never from a shell-supplied command.
+    for side, role in (("edge", "edge"), ("minipc", "origin")):
+        local = role == "origin"
+        dependencies = f"Requires={service}-limit.socket\nAfter={service}-limit.socket\n" if local else ""
+        control = (f"Sockets={service}-limit.socket\nStateDirectory={service}-limit\nStateDirectoryMode=0700\n"
+                   f"Environment=TOKEN_LIMIT_CONTROL=1 TOKEN_LIMIT_INSTANCE={slot}\n") if local else ""
+        cert = ("-cert=%d/server-cert -key=%d/server-key" if local else
+                "-cert=%d/public-cert -key=%d/public-key -client-cert=%d/client-cert -client-key=%d/client-key")
+        bind = (f"-listen=${{ORIGIN_BIND}} -peer=${{INGRESS_ADDR}} -metrics=127.0.0.1:{metrics}" if local else
+                "-listen=127.0.0.1:19843 -metrics=127.0.0.1:19844 -peer=${ORIGIN_ADDR} -backup=${BACKUP_ADDR}")
+        leaves = ({"server-cert": "link/origin.pem", "server-key": "link/origin.key"} if local else
+                  {"public-cert": "public/fullchain.pem", "public-key": "public/privkey.pem",
+                   "client-cert": "link/edge.pem", "client-key": "link/edge.key"})
+        credentials = "".join(f"LoadCredential={key}:/etc/{service}/{value}\n"
+                              for key, value in {"link-ca": "link/ca.pem", **leaves}.items())
+        emit(f"{side}/{service}-{role}.service", f"""[Unit]
+Description=Token {slot} {role}
+After=network-online.target
+Wants=network-online.target
+{dependencies}ConditionPathExists=/etc/{service}/{role}.conf
+
+[Service]
+Type=exec
+DynamicUser=yes
+{control}Environment=GOMAXPROCS=2 GOMEMLIMIT={320 if local else 256}MiB
+EnvironmentFile=/etc/{service}/{role}.conf
+{credentials}ExecStart=/opt/{service}/candidate/token-gateway -mode={role} -host=token.72602.space {bind} {cert} -link-ca=%d/link-ca
+Restart=on-failure
+RestartSec=5s
+TimeoutStopSec=615s
+NoNewPrivileges=yes
+PrivateDevices=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+CapabilityBoundingSet=
+LimitCORE=0
+UMask=0077
+MemoryMax={448 if local else 384}M
+TasksMax=64
+
+[Install]
+WantedBy=multi-user.target
+""")
+    emit("minipc/origin.conf", f"ORIGIN_BIND=127.0.0.1:{origin}\nINGRESS_ADDR={ingress}:443\n")
+    emit("edge/edge.conf", f"ORIGIN_ADDR=127.0.0.1:{origin}\nBACKUP_ADDR=127.0.0.1:{backup}\n")
+    emit(f"minipc/{service}-link@.service", f"""[Unit]
+Description=Token {slot} private return %i
+StartLimitIntervalSec=0
+
+[Service]
+Type=exec
+UMask=0077
+ExecStartPre=/opt/{service}/candidate/check-alias %i
+ExecStart=/usr/bin/ssh -NT -oBatchMode=yes -oConnectTimeout=8 -oStrictHostKeyChecking=yes -oHostKeyAlgorithms=ssh-ed25519 -oUpdateHostKeys=no -oForwardAgent=no -oControlPath=none -oIdentityAgent=none -oIdentitiesOnly=yes -oExitOnForwardFailure=yes -oCompression=no -oServerAliveInterval=12 -oServerAliveCountMax=3 -i %h/.local/state/{service}/link-%i -l {service} -R 127.0.0.1:%i:127.0.0.1:{origin} {alias}
+Restart=always
+RestartSec=5s
+NoNewPrivileges=yes
+LimitCORE=0
+
+[Install]
+WantedBy=default.target
+""")
+    # Reuse the reviewed dedicated listener and helpers (never runtime files).
+    # Match entire typed literals in a single pass so substituted inputs
+    # cannot be recursively interpreted as template expressions.
+    helpers = SERVICES / "token-wrq"
+    old_host = re.search(r'^NODE = "([^"]+)"$', (helpers / "certificate.py").read_text(), re.M)[1]
+    old_pin = re.search(r'SHA256:[a-zA-Z0-9+/]{43}', (helpers / "check-alias").read_text())[0]
+    replacements = {
+        "ecs-wrq-99": alias, "120.55.74.105": node.address, old_host: hostname, old_pin: fingerprint,
+        "wrq": slot, "WRQ": slot.upper(), "19851": str(origin), "19852": str(metrics), "19855": str(backup),
+        "/home/aaron/Ops/ops-private/services/token-wrq": f"/opt/{service}/candidate",
+    }
+    pattern = re.compile("|".join(re.escape(s) for s in sorted(replacements, key=len, reverse=True)))
+    for side, names in {
+        "edge": ["10-token-wrq.conf", "token-wrq-direct.service"],
+        "minipc": ["check-alias", "token-wrq-limit.socket", "token-wrq-cert.service", "token-wrq-cert.timer",
+                   "certificate.py", "cert/remote-new-csr.sh", "cert/remote-install.sh",
+                   "verify-private.sh", "verify-ingress.py", "metrics/collect.py", "metrics/sample.sh",
+                   "metrics/token-wrq-metrics.service"],
+    }.items():
+        for name in names:
+            src = helpers / name
+            if src.is_symlink() or not src.resolve().is_relative_to(helpers):
+                raise ValueError("unexpected helper")
+            text = pattern.sub(lambda m: replacements[m[0]], src.read_text())
+            if pattern.search(text) or "ecs-lc-99" in text or "token-test" in text:
+                raise ValueError("foreign identity in rendered helper")
+            if name == "check-alias":
+                text += f'\ncase "${{1:-}}" in ""|{origin}|{backup}) ;; *) exit 1 ;; esac\n'
+            if name.endswith("-metrics.service"):
+                text = text.replace("ExecStart=", f"ExecStartPre=/opt/{service}/candidate/check-alias\nExecStart=")
+            emit(f"{side}/{name.replace('wrq', slot)}", text)
+
+    emit("fleet.json", json.dumps([asdict(n) for n in inventory.nodes], indent=2) + "\n")
+    emit("SHA256SUMS", "".join(f"{hashlib.sha256(v.encode()).hexdigest()}  {k}\n" for k, v in sorted(files.items())))
+    out.mkdir(mode=0o700, exist_ok=False)
+    for name, text in files.items():
+        path = out / name
+        path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        with path.open("x") as handle:
+            handle.write(text)
+        path.chmod(0o755 if text.startswith("#!") else 0o644)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--inventory", type=Path, default=SERVICES / "token-secondary/control/fleet.json")
+    for name in ("slot", "address", "alias", "hostname", "fingerprint", "ingress"):
+        parser.add_argument("--" + name, required=True)
+    parser.add_argument("--mbps", type=int, default=3)
+    parser.add_argument("output", type=Path)
+    args = parser.parse_args()
+    inventory = stage(load(args.inventory), args.slot, args.address, args.mbps)
+    render(inventory, args.slot, args.alias, args.hostname, args.fingerprint, args.ingress, args.output)
+    print(f"{args.slot}: prepared, DNS excluded; inventory {inventory.revision[:12]}")
+
+
+if __name__ == "__main__":
+    os.umask(0o077)
+    main()

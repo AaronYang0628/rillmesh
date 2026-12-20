@@ -1,0 +1,93 @@
+# Traffic fleet — offline release
+
+The snapshot timer executes the private checkout directly, and the preview unit
+binds its control directory. Develop in a separate worktree. **Merging into the
+operational checkout is a deployment.** Keep this release offline until the
+operator completes the 47/115/120 10:40:50 test. No test ratio is a deployment
+default. Read the then-current provider state at cutover.
+
+## Inventory and staging
+
+`../token-secondary/control/fleet.json` holds 3–10 entries. Preserve the stable
+IDs of 47 (recovery), 115 and 120. `mode` selects passthrough or relay metrics;
+it does not change listeners. Keep 47 on passthrough until its independent
+conversion has been tested. `mbps` is the provisioned rate, `plannedMbps` is
+the lower planning ceiling. Do not count the temporary 10 Mbps on 47 as
+permanent capacity. Account for unrelated Web traffic and the shared origin.
+
+On a trusted inventory copy, use `prepare.py` from this directory to generate
+a **new** credential-free directory. Inputs come from a separately registered
+SSH alias and verified inventory. It neither connects to SSH nor installs files.
+
+```sh
+python3 -IB prepare.py --slot e04 --address "$EDGE_IPV4" --alias "$EDGE_ALIAS" \
+  --hostname "$EDGE_HOSTNAME" --fingerprint "$EDGE_ED25519_SHA256" \
+  --ingress "$INGRESS_CLUSTER_IP" --mbps 3 "$NEW_DIRECTORY"
+```
+
+`--inventory` can refer to a previous generated `fleet.json`. Reject reused
+slots or addresses. Keep alias, host key, hostname, slot and address paired;
+never reassign an old slot to another machine. Inspect `SHA256SUMS` and verify
+it from inside the generated directory. The proposed registry is **private**,
+not an edge asset. `recordId: null` means staged: metrics and a dedicated limit
+socket are available after installation, but no DNS weight or record is expected.
+For a registered entry, a paused DNS record still has a pinned ID and an effective
+weight of zero. No missing or unknown record is silently adopted.
+
+* `edge/`: dedicated 80/443 listener, loopback edge, service-account SSH
+  restrictions, edge config. Never apply to a shared listener.
+* `minipc/`: independent origin, versioned limit socket, link template,
+  directed verifiers, metrics, certificate helper and renewal timer. Helper
+  paths are relative to `/opt/token-<slot>/candidate/` on minipc. Install the
+  matching gateway binaries there and on the edge. Use the corresponding
+  `/etc/token-<slot>/` config, link identities and host-generated private keys.
+  SSH return ports are `21000 + slot_number * 10 + {1,5}`, origin metrics `+2`.
+  Per-edge local ports `19843/19844` are on different machines.
+* Validate the actual alias, pinned host key, interface (`eth0`), free ports,
+  systemd units, SSH restrictions, capacity and architecture before installation.
+  Use independent per-slot trust, link keys, certificate issuance and renewal.
+  Follow the [dedicated acceptance sequence](../token-wrq/README.md) with the
+  new slot's own paths. Check certificate issuance quotas before batching nodes.
+  Never run private test fixtures against a live origin. Validate both returns,
+  strict HTTPS, business routes, streaming and cancellation, no replay,
+  monitoring and two-sided limit acknowledgement.
+
+This build does not create AliDNS records. `AddDomainRecord` does not provide
+an atomic disabled/initial-weight option. Publication needs a tested creation
+procedure and the corresponding independently scoped authority. Only bind a
+new record ID to its staged node after checking the exact provider identity,
+address, type, line, weighting, TTL, status and all existing records. A controller
+release by itself must not publish or change any entry.
+
+## Offline validation and later coordinated cutover
+
+From this repository root:
+
+```sh
+python3 -IB -W error -m unittest discover -s services/uptime-traffic/tests -q
+python3 -IB -W error -m unittest discover -s services/token-secondary/control/tests -q
+```
+
+The second suite renders seven staged bundles, checks their scripts and
+checksums, and tests fake provider transactions at every size from 3 to 10.
+Use the corresponding docs checkout's `scripts/token-traffic/README.md` for
+browser tests and standalone HTML demos. No installed writer or cloud key
+is needed for these tests.
+
+1. Record the live allocation, active revision and file hashes. Back up the
+   current snapshot program, preview source, installed publisher and Traffic
+   ConfigMap. Finish in-flight changes and lock the writer for migration.
+2. Update the snapshot and preview sources together. Check `nodes.json` and
+   `status.json` agree on revision and match the current cloud allocation.
+   Restart the preview and check a matching and stale preview.
+3. Install the same inventory and code under the publisher's root-owned
+   directory. Run its read-only verification. Roll out the matching Traffic
+   ConfigMap and verify admin, viewer, stale registry, preview, monitoring and
+   limit status. Re-enable manual control only after all revisions match.
+   No sample `POST /rollout` is part of installation.
+4. If verification fails, lock writes and restore the matching ConfigMap,
+   collector, preview and writer together. Re-read the provider and verify
+   dashboards. Do not reset percentages or restart gateways to roll back
+   management software. Never install a smaller registry while additional
+   records exist. Recover uncertain partial changes from the audited cloud
+   state, not by blind retries.

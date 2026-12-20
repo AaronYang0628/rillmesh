@@ -1,17 +1,24 @@
 from __future__ import annotations
 
 import json
+from dataclasses import asdict
 import pathlib
 import stat
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 from types import SimpleNamespace
 
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 import status as bridge  # noqa: E402
+from fleet import Fleet
+
+BASE = Fleet([asdict(n) for n in bridge.FLEET.nodes if n.id in {"47", "115", "120"}])
+SECONDARY, WRQ = BASE.records["115"][0], BASE.records["120"][0]
+ADDRESSES = [BASE.records[k][0] for k in ("47", "115", "120")]
 
 
 def record(
@@ -27,6 +34,8 @@ def record(
 ) -> SimpleNamespace:
     return SimpleNamespace(
         rr=rr,
+        domain_name="72602.space",
+        record_id=next((rid for ip, rid in bridge.FLEET.records.values() if ip == value), "999"),
         locked=False,
         type=record_type,
         line=line,
@@ -69,9 +78,12 @@ class FailingClient:
 
 
 class SnapshotTests(unittest.TestCase):
+    def setUp(self):
+        self.enterContext(patch.object(bridge, "FLEET", BASE))
+
     def test_three_independent_weights_and_paused_entries(self):
         records = [record(value=ip, weight=w, lba_status=True)
-                   for ip, w in zip(bridge.ENTRIES.values(), [60, 30, 10])]
+                   for ip, w in zip(ADDRESSES, [60, 30, 10])]
         snapshot = bridge.build_snapshot(records[::-1], 123)
         self.assertEqual(snapshot["weights"], {"47": 60, "115": 30, "120": 10})
         self.assertEqual(snapshot["wrqPercent"], 10)
@@ -86,7 +98,7 @@ class SnapshotTests(unittest.TestCase):
 
     def test_noncanonical_weights_read_only_and_conflicts_are_ambiguous(self):
         records = [record(value=ip, weight=w, lba_status=True)
-                   for ip, w in zip(bridge.ENTRIES.values(), [70, 30, 10])]
+                   for ip, w in zip(ADDRESSES, [70, 30, 10])]
         snapshot = bridge.build_snapshot(records)
         self.assertAlmostEqual(snapshot["wrqPercent"], 9.0909)
         self.assertNotIn("weights", snapshot)
@@ -96,25 +108,18 @@ class SnapshotTests(unittest.TestCase):
         for extra in [records[2], record(value="192.0.2.1", status="DISABLE")]:
             self.assertEqual(bridge.build_snapshot(records+[extra])["error"], "state_ambiguous")
 
-    def test_single_primary_record_is_proven_exclusive(self):
-        snapshot = bridge.build_snapshot([record()], observed_at=123)
-        self.assertEqual(snapshot, {
-            "observedAt": 123,
-            "primary": bridge.PRIMARY,
-            "primaryOnly": True,
-            "weighted": False,
-            "ttl": 600,
-            "secondaryEnabled": False,
-            "primaryPercent": 100.0,
-            "secondaryPercent": 0.0,
-            "error": None,
-        })
+    def test_single_record_cannot_prove_primary_only_in_a_fleet(self):
+        snapshot = bridge.build_snapshot([record(weight=100, lba_status=True)], observed_at=123)
+        self.assertEqual(snapshot["error"], "state_ambiguous")
+        self.assertFalse(snapshot["primaryOnly"])
+        self.assertNotIn("weights", snapshot)
 
     def test_weighted_multiple_records_report_weighted_share(self):
         snapshot = bridge.build_snapshot(
             [
                 record(weight=80, lba_status=True),
-                record(value=bridge.SECONDARY, weight=20, lba_status=True),
+                record(value=SECONDARY, weight=20, lba_status=True),
+                record(value=WRQ, status="DISABLE", lba_status=True),
             ],
             observed_at=124,
         )
@@ -150,7 +155,7 @@ class SnapshotTests(unittest.TestCase):
                 record(weight=80, lba_status=True),
                 record(
                     line="telecom",
-                    value=bridge.SECONDARY,
+                    value=SECONDARY,
                     weight=20,
                     lba_status=True,
                 ),
@@ -167,13 +172,14 @@ class SnapshotTests(unittest.TestCase):
         snapshot = bridge.build_snapshot(
             [
                 record(lba_status=False),
-                record(value=bridge.SECONDARY, lba_status=False),
+                record(value=SECONDARY, lba_status=False),
+                record(value=WRQ, lba_status=False),
             ],
             observed_at=133,
         )
         self.assertFalse(snapshot["weighted"])
         self.assertFalse(snapshot["primaryOnly"])
-        self.assertTrue(snapshot["secondaryEnabled"])
+        self.assertIsNone(snapshot["secondaryEnabled"])
         self.assertIsNone(snapshot["primaryPercent"])
         self.assertIsNone(snapshot["secondaryPercent"])
         self.assertEqual(snapshot["error"], "state_ambiguous")
@@ -208,26 +214,27 @@ class SnapshotTests(unittest.TestCase):
         self.assertIsNone(snapshot["secondaryPercent"])
 
     def test_exact_rr_filter_ignores_fuzzy_keyword_matches(self):
-        client = FakeClient(
-            [
-                record(rr="token"),
-                record(rr="token-old", value=bridge.SECONDARY),
-                record(rr="subtoken"),
-            ]
-        )
+        other = record(rr="token-old")
+        other.record_id = "99887"
+        client = FakeClient([other, *(record(value=ip, weight=n, lba_status=True)
+                                      for ip, n in zip(ADDRESSES, [10, 40, 50]))])
         snapshot = bridge.observe(client, Request, observed_at=127)
         self.assertEqual(len(client.calls), 1)
         self.assertEqual(client.calls[0].domain_name, "72602.space")
         self.assertEqual(client.calls[0].rrkey_word, "token")
-        self.assertTrue(snapshot["primaryOnly"])
-        self.assertEqual(snapshot["primaryPercent"], 100.0)
+        self.assertFalse(snapshot["primaryOnly"])
+        self.assertEqual(snapshot["weights"], {"47": 10, "115": 40, "120": 50})
+        self.assertNotIn("recordId", json.dumps(snapshot))
+        client.records[1].record_id = "99886"
+        self.assertEqual(bridge.observe(client, Request)["error"], "state_ambiguous")
 
     def test_disabled_secondary_keeps_primary_at_one_hundred_percent(self):
         snapshot = bridge.build_snapshot(
             [
                 record(weight=80, lba_status=True),
+                record(value=WRQ, status="DISABLE", lba_status=True),
                 record(
-                    value=bridge.SECONDARY,
+                    value=SECONDARY,
                     status="DISABLE",
                     weight=20,
                     lba_status=True,

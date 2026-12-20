@@ -23,20 +23,21 @@ when `error` is non-null, treat false as unknown rather than as evidence of a
 different address.
 
 `weighted` reflects the AliDNS record `lba_status` field. Percentages are
-reported only when the active weighted records have usable positive weights,
-or when the unweighted answer contains a single effective address. Other
+reported only when all pinned records match and weighting is enabled. Other
 record types, unsupported addresses, incomplete API responses, or inconsistent
 weight state produce null percentages and a fixed error tag. Error tags are
 limited to `sdk_unavailable`, `credential_unavailable`, `permission_denied`,
 `api_unavailable`, and `state_ambiguous`.
 
-The three allowed default-line A values are 47, 115 and WRQ (120).
-`wrqPercent` and `wrqEnabled` describe the third record. Only three distinct
-unlocked records at TTL 600, with 47 active and effective weights summing
-to 100, produce the `weights` map for manual adjustment. Disabled records
-have effective weight zero. Other totals can be displayed as normalized
-percentages but are not writable. The independent publisher verifies all
-three pinned record IDs before each write; snapshots contain no IDs.
+The collector first projects the [private inventory](../token-fleet/README.md)
+to `nodes.json` so monitoring can work during provider outages. `fleet` in
+`status.json` must match the `revision` in `nodes.json`. `shares` and `enabled`
+are keyed by stable node ID. Only a complete set of distinct, unlocked
+default-line A records, TTL 600, with 47 active and effective weights summing
+to 100, produces the `weights` map for manual adjustment. Disabled records
+have effective weight zero. Other totals are normalized for display only.
+The independent publisher checks all pinned identities before each write;
+neither projection contains provider record IDs.
 
 ## Deploy
 
@@ -79,7 +80,7 @@ PYTHONDONTWRITEBYTECODE=1 \
   -s /home/aaron/Ops/ops-private/services/uptime-traffic/tests -v
 ```
 
-The tests cover a single primary, multiple weighted records, API failure,
+The tests cover rejection of incomplete sets, multiple weighted records, API failure,
 additional AAAA data, fuzzy RR keyword matches, a disabled secondary, and
 atomic file permissions.
 

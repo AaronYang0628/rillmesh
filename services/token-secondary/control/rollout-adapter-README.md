@@ -14,12 +14,13 @@ requires a same-origin control POST. Its only writer channel is
 65532. The service independently checks `SO_PEERCRED`. The writer runs as
 a separate systemd DynamicUser. No cloud credential is mounted in Kubernetes.
 
-`GET /status` reports the administrator enable gate and node list.
-`POST /apply` accepts only `expected`, `target` and a UUIDv4 `requestId`.
-Both maps must contain exactly `47`, `115` and `120`, with nonnegative
+`GET /status` reports the administrator enable gate, inventory digest `fleet`
+and registered node list. `POST /apply` accepts only that `fleet`, `expected`,
+`target` and a UUIDv4 `requestId`. Both maps must contain exactly the DNS
+entries in `fleet.json`, excluding staged nodes, with nonnegative
 integer percentages summing to 100 and at least 1% on 47. A zero pauses a
-record without deleting it. Legacy two-node writes are rejected.
-The backend rechecks these exact weighted default-line A
+record without deleting it. Legacy writes without a revision are rejected.
+The backend rechecks all pinned weighted default-line A
 records for `token.72602.space`, TTL 600, before writing:
 
 | Entry | ID | Address |
@@ -28,7 +29,7 @@ records for `token.72602.space`, TTL 600, before writing:
 | 115 | `2134504684118425600` | `115.29.224.174` |
 | 120 | `2134660905840538624` | `120.55.74.105` |
 
-`DescribeDomainRecords` supplies `LbaStatus` on all three records. The only other
+`DescribeDomainRecords` supplies `LbaStatus` on every record. The only other
 permitted SDK calls are `UpdateDNSSLBWeight` and `SetDomainRecordStatus`.
 Scope all three to `acs:alidns::<account-id>:domain/72602.space` on a
 dedicated, API-only RAM user. Never use shared credentials. The application
@@ -36,7 +37,9 @@ enforces the exact set; the RAM domain scope alone does not pin record IDs.
 
 ## Install and verify on 72602-minipc
 
-1. Install `controller.py` and `alidns_adapter.py` as root-owned 0644 files
+Follow the [coordinated cutover](../../token-fleet/README.md) first.
+
+1. Install `controller.py`, `alidns_adapter.py`, `fleet.py` and `fleet.json` as root-owned 0644 files
    under `/opt/token-secondary-control/`, and the pinned official SDK and
    dependencies from `requirements-rollout.txt` into its `python/` directory.
    Keep the runtime tree root-owned and non-writable by the service.
@@ -62,7 +65,7 @@ enforces the exact set; the RAM domain scope alone does not pin record IDs.
 
 ## Change and rollback
 
-Select a target using the two inline sliders and confirm the old and
+Select a target using the per-node sliders and confirm the old and
 new values. A lock and durable SQLite ledger serialize manual changes and
 block replay. The writer checks 47 and every node gaining weight. It raises
 receiving weights before reducing donor weights to avoid overshoot. Paused
@@ -70,16 +73,19 @@ entries are prepared before enabling. A fresh matching read is required at
 each step; external edits stop the transaction. Do not change
 the console at the same time: AliDNS does not offer a conditional write.
 
-The writer re-reads after lost responses and attempts verified 47-only
-recovery on a partial failure. Check the structured result in the service
+The writer re-reads after lost responses. A partial failure can restore the
+previous allocation only while the gate is open, the intermediate state is
+owned, and 47 and all nodes regaining share pass directed checks. A verified
+restoration returns `previous_restored`, not a successful publication.
+Check the structured result in the service
 journal, independent cloud snapshot, both authorities and two public
 resolvers; verify pinned and normal HTTPS. Do not blindly retry on timeout.
 The observer snapshot refreshes every two minutes. DNS response percentages
 are not HTTP request percentages.
 
 To roll traffic back, verify 47 is healthy and enabled, then choose
-`回退到 47 · 100%`. The writer restores primary weight 100 and pauses 115
-and 120. For console recovery, follow the same order. Never disable
+`回退到 47 · 100%` only after confirming shared capacity. The writer restores
+primary weight 100 and pauses all other records. For console recovery, follow the same order. Never disable
 weighting with multiple active records. Allow DNS caches and existing connections to drain.
 `sudo /usr/local/sbin/token-dns-setup --lock` removes the publish gate and
 stops the writer; it does not change DNS. Check any in-flight action before

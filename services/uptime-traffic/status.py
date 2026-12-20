@@ -3,7 +3,6 @@
 
 from __future__ import annotations
 
-import ipaddress
 import json
 import os
 import pathlib
@@ -16,13 +15,13 @@ import time
 from collections.abc import Mapping
 from typing import Any
 
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "token-secondary/control"))
+from fleet import FLEET, allocation
+
 
 DOMAIN = "72602.space"
 RECORD_NAME = "token"
-PRIMARY = "47.110.67.161"
-SECONDARY = "115.29.224.174"
-WRQ = "120.55.74.105"
-ENTRIES = {"47": PRIMARY, "115": SECONDARY, "120": WRQ}
+PRIMARY = FLEET.records["47"][0]
 CREDENTIAL_FILE = pathlib.Path("/home/aaron/.aliyun-keys")
 OUTPUT_FILE = pathlib.Path("/run/uptime-traffic/status.json")
 PAGE_SIZE = 500
@@ -63,174 +62,32 @@ def _unknown_snapshot(error: str, observed_at: int | None = None) -> dict[str, A
     }
 
 
-def _as_int(value: Any) -> int | None:
-    if isinstance(value, bool):
-        return None
-    try:
-        number = int(value)
-    except (TypeError, ValueError, OverflowError):
-        return None
-    if isinstance(value, float) and not value.is_integer():
-        return None
-    if number < 1:
-        return None
-    return number
-
-
-def _as_bool(value: Any) -> bool | None:
-    if isinstance(value, bool):
-        return value
-    if isinstance(value, str):
-        lowered = value.strip().lower()
-        if lowered in {"true", "yes", "1"}:
-            return True
-        if lowered in {"false", "no", "0"}:
-            return False
-    return None
-
-
-def _record_status(value: Any) -> bool | None:
-    if not isinstance(value, str):
-        return None
-    normalized = value.strip().upper()
-    if normalized == "ENABLE":
-        return True
-    if normalized == "DISABLE":
-        return False
-    return None
-
-
-def _ipv4(value: Any) -> str | None:
-    if not isinstance(value, str):
-        return None
-    try:
-        return str(ipaddress.IPv4Address(value.strip()))
-    except ipaddress.AddressValueError:
-        return None
-
-
 def _percentage(numerator: int, denominator: int) -> float | None:
     if denominator <= 0:
         return None
     return round(100.0 * numerator / denominator, 4)
 
 
-def build_snapshot(records: list[Any], observed_at: int | None = None) -> dict[str, Any]:
-    """Summarize exact owner-name records, failing closed on unresolved state."""
+def build_snapshot(records, observed_at=None, inventory=None):
+    """Only registered, pinned entries can produce an actionable snapshot."""
+    if inventory is None:
+        inventory = FLEET
     snapshot = _unknown_snapshot("state_ambiguous", observed_at)
-    if not records:
+    snapshot["fleet"] = inventory.revision
+    try:
+        state = inventory.read(records)
+    except (ValueError, TypeError, AttributeError):
         return snapshot
-
-    ttls = [_as_int(_field(record, "ttl")) for record in records]
-    if all(ttl is not None for ttl in ttls) and len(set(ttls)) == 1:
-        snapshot["ttl"] = ttls[0]
-
-    record_names = [
-        str(_field(record, "rr", "") or "").strip().lower()
-        for record in records
-    ]
-    record_types = [
-        str(_field(record, "type", "") or "").strip().upper()
-        for record in records
-    ]
-    record_lines = [
-        str(_field(record, "line", "") or "").strip().lower()
-        for record in records
-    ]
-    if any(name != RECORD_NAME for name in record_names):
-        return snapshot
-    if any(line != "default" for line in record_lines):
-        return snapshot
-    if any(record_type != "A" for record_type in record_types):
-        return snapshot
-
-    rows: list[dict[str, Any]] = []
-    for record in records:
-        address = _ipv4(_field(record, "value"))
-        enabled = _record_status(_field(record, "status"))
-        lba_status = _as_bool(_field(record, "lba_status"))
-        weight = _as_int(_field(record, "weight"))
-        if address not in ENTRIES.values() or enabled is None or any(r["address"] == address for r in rows):
-            return snapshot
-        rows.append(
-            {
-                "address": address,
-                "enabled": enabled,
-                "lba_status": lba_status,
-                "weight": weight,
-            }
-        )
-
-    lba_values = [row["lba_status"] for row in rows]
-    if all(value is not None for value in lba_values) and len(set(lba_values)) == 1:
-        weighted: bool | None = lba_values[0]
-    else:
-        weighted = None
-    snapshot["weighted"] = weighted
-
-    secondary_rows = [row for row in rows if row["address"] == SECONDARY]
-    if not secondary_rows:
-        snapshot["secondaryEnabled"] = False
-    elif weighted is False:
-        snapshot["secondaryEnabled"] = any(row["enabled"] for row in secondary_rows)
-    elif weighted is True:
-        if any(row["weight"] is None for row in secondary_rows if row["enabled"]):
-            snapshot["secondaryEnabled"] = None
-        else:
-            snapshot["secondaryEnabled"] = any(
-                row["enabled"] and row["weight"] > 0 for row in secondary_rows
-            )
-    else:
-        snapshot["secondaryEnabled"] = None
-
-    if weighted is None:
-        return snapshot
-
-    enabled_rows = [row for row in rows if row["enabled"]]
-    if weighted:
-        if any(row["weight"] is None for row in enabled_rows):
-            return snapshot
-        enabled_rows = [row for row in enabled_rows if row["weight"] > 0]
-
-    addresses = {row["address"] for row in enabled_rows}
-    if not addresses:
-        return snapshot
-    snapshot["primaryOnly"] = addresses == {PRIMARY}
-    if weighted:
-        total_weight = sum(row["weight"] for row in enabled_rows)
-        primary_weight = sum(
-            row["weight"] for row in enabled_rows if row["address"] == PRIMARY
-        )
-        secondary_weight = sum(
-            row["weight"] for row in enabled_rows if row["address"] == SECONDARY
-        )
-        primary_percent = _percentage(primary_weight, total_weight)
-        secondary_percent = _percentage(secondary_weight, total_weight)
-        if primary_percent is None or secondary_percent is None:
-            return snapshot
-        snapshot["primaryPercent"] = primary_percent
-        snapshot["secondaryPercent"] = secondary_percent
-        if any(row["address"] == WRQ for row in rows):
-            effective = {r["address"]: r["weight"] for r in enabled_rows}
-            snapshot["wrqPercent"] = _percentage(effective.get(WRQ, 0), total_weight)
-            snapshot["wrqEnabled"] = WRQ in addresses
-            # A fractional share or a missing/locked entry is observable, not
-            # a writable state. Never expose record IDs to the observer.
-            if (len(rows) == len(ENTRIES) and PRIMARY in addresses and total_weight == 100
-                    and snapshot["ttl"] == 600 and all(_field(r, "locked") is False for r in records)
-                    and all(r["weight"] is not None and r["weight"] <= 100 for r in rows)):
-                snapshot["weights"] = {k: effective.get(ip, 0) for k, ip in ENTRIES.items()}
-    elif addresses == {PRIMARY}:
-        snapshot["primaryPercent"] = 100.0
-        snapshot["secondaryPercent"] = 0.0
-    elif addresses == {SECONDARY}:
-        snapshot["primaryPercent"] = 0.0
-        snapshot["secondaryPercent"] = 100.0
-    else:
-        # Multiple unweighted destinations do not imply a stable traffic share.
-        return snapshot
-
-    snapshot["error"] = None
+    effective = allocation(state)
+    total = sum(effective.values())
+    shares = {k: effective[k] if total == 100 else _percentage(effective[k], total) for k in inventory.ids}
+    snapshot.update(error=None, weighted=True, ttl=600, primaryOnly=effective["47"] == total,
+                    shares=shares, enabled={k: state[k].active for k in inventory.ids},
+                    primaryPercent=shares["47"], secondaryPercent=shares["115"],
+                    wrqPercent=shares["120"], secondaryEnabled=state["115"].active,
+                    wrqEnabled=state["120"].active)
+    if inventory.valid_weights(effective):
+        snapshot["weights"] = effective
     return snapshot
 
 
@@ -343,14 +200,17 @@ def read_exact_records(client: Any, request_type: Any) -> list[Any]:
     else:
         raise BridgeError("api_unavailable")
 
-    if expected_total is None or len(records) < expected_total:
+    if expected_total is None or len(records) != expected_total:
         raise BridgeError("api_unavailable")
 
     exact: list[Any] = []
+    seen = set()
     for record in records:
         rr = _field(record, "rr")
-        if rr is None:
-            raise BridgeError("api_unavailable")
+        identity = _field(record, "record_id")
+        if not isinstance(rr, str) or not isinstance(identity, str) or not identity or identity in seen:
+            raise BridgeError("state_ambiguous")
+        seen.add(identity)
         if str(rr).strip().lower() == RECORD_NAME:
             exact.append(record)
     return exact
@@ -428,6 +288,9 @@ def write_snapshot(snapshot: dict[str, Any], destination: pathlib.Path = OUTPUT_
 
 def main() -> int:
     observed_at = _now_ms()
+    # Monitoring must remain available through a DNS outage.
+    if not write_snapshot(FLEET.public(), OUTPUT_FILE.with_name("nodes.json")):
+        return 1
     try:
         client, request_type = _sdk_client()
         snapshot = observe(client, request_type, observed_at)

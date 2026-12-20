@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
-"""Manual AliDNS control for the three pre-provisioned token entry records."""
+"""Manual AliDNS control for registered token entry records."""
 from __future__ import annotations
 
-from dataclasses import dataclass
 import http.client
 import json
 import logging
@@ -19,6 +18,7 @@ import time
 import uuid
 
 import controller
+from fleet import FLEET, Record, allocation
 
 SOCKET_PATH = "/run/token-secondary-control/rollout.sock"
 ENABLE_PATH = Path("/etc/token-secondary-control/rollout-enabled")
@@ -26,12 +26,6 @@ STATE_DIR = Path("/var/lib/token-secondary-control")
 ZONE = "72602.space"
 RR = "token"
 HOST = f"{RR}.{ZONE}"
-RECORDS = {
-    "47": ("47.110.67.161", "2084532536059148288"),
-    "115": ("115.29.224.174", "2134504684118425600"),
-    "120": ("120.55.74.105", "2134660905840538624"),
-}
-PRIMARY_ONLY = {"47": 100, "115": 0, "120": 0}
 UUID4 = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}")
 LOG = logging.getLogger("token-secondary-rollout")
 
@@ -56,24 +50,26 @@ def enabled(path=ENABLE_PATH, owner=0):
         return False
 
 
-def parse_request(raw):
+def parse_request(raw, inventory=FLEET):
     if not 0 < len(raw) <= 1024:
         raise ValueError("size")
     body = json.loads(raw.decode("utf-8"), object_pairs_hook=controller._unique_object,
                       parse_constant=controller._reject_json_constant)
-    if not isinstance(body, dict) or set(body) != {"expected", "target", "requestId"}:
+    if not isinstance(body, dict) or set(body) != {"expected", "target", "requestId", "fleet"}:
         raise ValueError("shape")
-    if not all(controller.valid_weights(body[k]) for k in ("expected", "target")):
+    if body["fleet"] != inventory.revision:
+        raise Conflict()
+    if not all(inventory.valid_weights(body[k]) for k in ("expected", "target")):
         raise ValueError("weights")
     if not isinstance(body["requestId"], str) or not UUID4.fullmatch(body["requestId"]):
         raise ValueError("requestId")
     return body["expected"], body["target"], body["requestId"]
 
 
-def health(node):
+def health(node, inventory=FLEET):
     conn = http.client.HTTPSConnection(HOST, timeout=4)
     try:
-        with socket.create_connection((RECORDS[node][0], 443), timeout=4) as raw:
+        with socket.create_connection((inventory.records[node][0], 443), timeout=4) as raw:
             conn.sock = ssl.create_default_context().wrap_socket(raw, server_hostname=HOST)
             conn.request("GET", "/health", headers={"Accept": "application/json", "Connection": "close"})
             response = conn.getresponse()
@@ -85,27 +81,17 @@ def health(node):
         conn.close()
 
 
-@dataclass(frozen=True)
-class Record:
-    active: bool
-    weight: int
-
-
-def allocation(state):
-    return {node: record.weight if record.active else 0 for node, record in state.items()}
-
-
-def plan(state, target):
+def plan(state, target, inventory=FLEET):
     """Return single-field mutations. Prepare paused nodes before enabling them.
 
     Raise all receiving weights before lowering donors. From a starting
     total of 100, the intermediate sum never drops below 100, so no node
     exceeds the larger of its initial and final share. Never pause 47.
     """
-    if not controller.valid_weights(target) or not state["47"].active:
+    if not inventory.valid_weights(target) or state.keys() != target.keys() or not state["47"].active:
         raise Conflict()
     increases, decreases = [], []
-    for node in controller.NODES:
+    for node in inventory.ids:
         old, new = state[node], target[node]
         if not new:
             if old.active:
@@ -120,9 +106,10 @@ def plan(state, target):
 
 
 class AliDNSBackend:
-    def __init__(self, client, models):
+    def __init__(self, client, models, inventory=FLEET):
         self.client = client
         self.models = models
+        self.inventory = inventory
 
     def token_records(self):
         # Even with SearchMode=EXACT AliDNS may return other owner names.
@@ -137,7 +124,7 @@ class AliDNSBackend:
             batch = response.domain_records.record
             if total is None:
                 total = response.total_count
-            if (type(total) is not int or not 3 <= total <= 50000 or response.total_count != total
+            if (type(total) is not int or not len(self.inventory.ids) <= total <= 50000 or response.total_count != total
                     or not isinstance(batch, (list, tuple)) or not batch):
                 raise Conflict()
             for record in batch:
@@ -155,25 +142,13 @@ class AliDNSBackend:
 
     def read(self):
         rows = self.token_records()
-        if len(rows) != len(RECORDS):
-            raise Conflict()
-        result = {}
-        for r in rows:
-            node = next((k for k, pair in RECORDS.items() if pair == (r.value, r.record_id)), None)
-            status = str(r.status).upper()
-            if (not node or node in result or r.domain_name != ZONE or r.rr != RR or r.type != "A"
-                    or r.line != "default" or r.locked is not False or r.lba_status is not True
-                    or type(r.ttl) is not int or r.ttl != 600
-                    or status not in ("ENABLE", "DISABLE")
-                    or type(r.weight) is not int or not 1 <= r.weight <= 100):
-                raise Conflict()
-            result[node] = Record(status == "ENABLE", r.weight)
-        if not result["47"].active:
-            raise Conflict()
-        return result
+        try:
+            return self.inventory.read(rows)
+        except (ValueError, TypeError, AttributeError):
+            raise Conflict() from None
 
     def change(self, node, old, new):
-        record_id = RECORDS[node][1]
+        record_id = self.inventory.records[node][1]
         if old.active != new.active:
             if node == "47" or old.weight != new.weight:
                 raise Conflict()
@@ -202,16 +177,19 @@ def live_backend():
 
 class Publisher:
     """Serialize the entire sequence, including uncertain-write readback."""
-    def __init__(self, backend, ledger, probe=health, gate=enabled):
+    def __init__(self, backend, ledger, probe=None, gate=enabled):
         self.backend = backend
+        self.inventory = backend.inventory
         self.ledger = ledger
-        self.probe = probe
+        self.probe = probe or (lambda node: health(node, self.inventory))
         self.gate = gate
         self.lock = threading.Lock()
 
     def step(self, state, node, new):
         if self.backend.read() != state:
             raise Conflict()
+        if not self.gate():
+            raise RuntimeError("operator lock")
         desired = {**state, node: new}
         try:
             self.backend.change(node, state[node], new)
@@ -236,14 +214,14 @@ class Publisher:
             raise Conflict()
         if target == expected:
             return 200, "already_at_target"
-        # A rollback must work even when either or both secondaries are down.
-        for node in controller.NODES:
+        # A rollback must work even when the entries losing traffic are down.
+        for node in self.inventory.ids:
             if (node == "47" or target[node] > expected[node]) and not self.probe(node):
                 return 409, "health_check_failed"
         state = start
         pending = state
         try:
-            for node, new in plan(start, target):
+            for node, new in plan(start, target, self.inventory):
                 if not self.gate():
                     raise RuntimeError("operator lock")
                 pending = {**state, node: new}
@@ -264,12 +242,19 @@ class Publisher:
                 return 200, "applied_confirmed_by_readback"
             if actual == start:
                 return 503, "unchanged"
-            if not self.probe("47"):
-                return 503, "recovery_unverified"
-            for node, new in plan(actual, PRIMARY_ONLY):
+            # Do not overload the shared entry in response to a partial
+            # write. Restore the previous shares only if all recipients
+            # of the recovery traffic are healthy (including normalized
+            # increases when the intermediate sum is greater than 100).
+            current = allocation(actual)
+            total = sum(current.values())
+            for node in self.inventory.ids:
+                if (node == "47" or expected[node] * total > current[node] * 100) and not self.probe(node):
+                    return 503, "recovery_unverified"
+            for node, new in plan(actual, expected, self.inventory):
                 actual = self.step(actual, node, new)
-            if allocation(actual) == PRIMARY_ONLY:
-                return (200, "applied") if target == PRIMARY_ONLY else (502, "primary_restored")
+            if allocation(actual) == expected:
+                return 502, "previous_restored"
         except Conflict:
             raise
         except Exception:
@@ -278,7 +263,9 @@ class Publisher:
 
     def apply(self, raw):
         try:
-            expected, target, request_id = parse_request(raw)
+            expected, target, request_id = parse_request(raw, self.inventory)
+        except Conflict:
+            return 409, {"error": "state_changed"}
         except (ValueError, RecursionError):
             return 400, {"error": "invalid_request"}
         try:
@@ -288,7 +275,7 @@ class Publisher:
             code, result = 409, "state_changed"
         except Exception:
             code, result = 503, "state_unavailable"
-        LOG.info("%s", json.dumps({"event": "rollout", "requestId": request_id,
+        LOG.info("%s", json.dumps({"event": "rollout", "requestId": request_id, "fleet": self.inventory.revision,
             "expected": expected, "target": target, "result": result, "httpStatus": code,
             "at": time.time_ns() // 1_000_000}, separators=(",", ":")))
         return code, {"weights": target} if code == 200 else {"error": result}
@@ -307,7 +294,8 @@ class Handler(controller.RequestHandler):
             return self._reply(403, {"error": "forbidden"})
         if self.path != "/status":
             return self._reply(404, {"error": "not_found"})
-        self._reply(200, {"enabled": enabled(), "nodes": list(controller.NODES)})
+        inventory = self.server.publisher.inventory
+        self._reply(200, {"enabled": enabled(), "nodes": list(inventory.ids), "fleet": inventory.revision})
 
     def do_POST(self):
         if self.peer_uid != 65532:
