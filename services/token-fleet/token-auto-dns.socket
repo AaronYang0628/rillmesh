@@ -1,0 +1,12 @@
+[Unit]
+Description=Traffic automatic DNS operator socket
+
+[Socket]
+ListenStream=/run/token-secondary-control/auto-dns.sock
+SocketMode=0600
+DirectoryMode=0755
+ExecStartPost=/usr/bin/setfacl -m u:65532:rw /run/token-secondary-control/auto-dns.sock
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target

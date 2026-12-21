@@ -151,6 +151,48 @@ files matched docs `48ae51b`. These are recovery references for the original
 three records only. Do not reset an entire operational checkout: extract the
 specific files to a staging directory and verify them against the backup.
 
+## Automatic DNS (operator opt-in)
+
+`token-auto-dns.service` on minipc starts in manual mode on first install.
+The confirmed operator choice is persisted. It uses the existing narrow
+`rollout.sock` publisher, not Aliyun keys. Never enable production writes
+for an installation test. The administrator can take over without providing
+an inventory revision. Taking over clears pending recovery targets and
+retains the current weights, including any paused records.
+
+* Install `auto_dns.py` and `slb.py` as root-owned 0644 next to the matching
+  `controller.py`, `fleet.py`, `fleet.json` and `alidns_adapter.py` under
+  `/opt/token-secondary-control/`. Pre-create `/var/lib/token-auto-dns`
+  owner `65532:65532` mode 0700. The host has no NSS user for that UID;
+  `setpriv` drops groups and all capabilities before Python starts. Install
+  and verify both `token-auto-dns` units, daemon-reload and enable --now
+  the socket and service. Confirm UID, empty capabilities, operator GET
+  `/status`, other UID 403 and the original allocation before UI rollout.
+* Status uses `auto-dns.sock` in `/run/token-secondary-control/`. POST `/mode`
+  with `enabled`, `fleet` and `revision` to opt in. Emergency stop accepts
+  just `{"enabled":false}`. Confirm `enabled:false` before any manual weight
+  change, registry migration or rollback. Stop waits for an in-progress
+  publish; always read back the provider. A failed write, changed allocation,
+  uncertain in-flight restart or invalid DNS snapshot stops automation.
+  Reconcile the provider before re-enabling. Keep the private state file
+  and the matching UI and host versions together. Reverting the management
+  plane does not revert a live DNS change.
+* Once per minute, direct TLS probes and paired samples gate decisions.
+  Normal adjustment requires a 20-minute observation window, sustained
+  network or concurrency pressure across three minutes, available capacity
+  and no recent errors. Move at most five points per 20 minutes. After
+  three failures of a single non-primary entry, it may be fully withdrawn
+  if the remaining healthy entries can absorb it. Multiple failures,
+  compromised fallback or insufficient spare capacity require intervention.
+  Keep 47 active. Recover only automatic withdrawals after five successful
+  probes, at least one TTL and healthy samples, then return at most five
+  points per step from the original recipients. The operator history displays
+  the most recent ten events, including attempted actions and outcomes.
+* During a fleet migration restart this service with the matching installed
+  revision. Confirm every `p47`, `secondary`, `wrq` and expansion snapshot
+  is readable by UID 65532. Test the decision engine with
+  `python3 -IB -m unittest discover -s . -p test_auto_dns.py`.
+
 ## Request-level balancing (isolated integration)
 
 The account owning 47 is the designated management account, not a transit

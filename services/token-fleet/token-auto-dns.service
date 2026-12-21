@@ -1,0 +1,30 @@
+[Unit]
+Description=Traffic automatic DNS operator and recovery controller
+Requires=token-auto-dns.socket
+After=token-auto-dns.socket network-online.target
+Wants=network-online.target
+
+[Service]
+Type=exec
+ExecStart=/usr/bin/setpriv --reuid=65532 --regid=65532 --clear-groups --no-new-privs --bounding-set=-all /usr/bin/python3 -IB /opt/token-secondary-control/auto_dns.py
+ReadWritePaths=/var/lib/token-auto-dns
+UMask=0077
+Restart=on-failure
+RestartSec=5s
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateDevices=yes
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictSUIDSGID=yes
+CapabilityBoundingSet=CAP_SETUID CAP_SETGID CAP_SETPCAP
+LimitCORE=0
+TasksMax=32
+MemoryMax=96M
+
+[Install]
+WantedBy=multi-user.target
