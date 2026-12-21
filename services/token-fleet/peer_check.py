@@ -126,6 +126,40 @@ def authenticate(source, cfg, api):
             str(who["AccountId"]) == cfg["operator"].split(":")[3], "不是 47 的 traffic-vpc-ops，停止")
 
 
+def query_rows(api, key, action, path, identity, **filters):
+    """NextToken is authoritative; some VPC endpoints omit TotalCount."""
+    label = action + "：分页回读不完整"
+    tokens = set()
+    rows = {}
+    total = None
+    for _ in range(20):
+        page = api(key, action, RegionId=REGION, **filters)
+        token = page.get("NextToken")
+        if "TotalCount" in page:
+            count = page["TotalCount"]
+            require(type(count) is int and count >= 0 and total in (None, count), label)
+            total = count
+        items = page
+        for field in path:
+            require(isinstance(items, dict), label)
+            if field not in items and total == 0 and not rows and token in (None, ""):
+                return []
+            items = items.get(field)
+        require(isinstance(items, list), label)
+        for row in items:
+            require(isinstance(row, dict), label)
+            rid = row.get(identity)
+            require(isinstance(rid, str) and rid and rid not in rows, label)
+            rows[rid] = row
+        if token in (None, ""):
+            require(total is None or total == len(rows), label)
+            return list(rows.values())
+        require(isinstance(token, str) and token.strip() and token not in tokens and items, label)
+        tokens.add(token)
+        filters["NextToken"] = token
+    raise Stop(label)
+
+
 def read_member(source, m, peer, api):
     session = "traffic-check-" + m["Node"]
     # Intersect the member role with a read-only policy even if it permits writes.
@@ -159,12 +193,17 @@ def read_member(source, m, peer, api):
             "交换机、地址或路由表与回执不符")
     group = api(key, "DescribeSecurityGroupAttribute", RegionId=REGION, SecurityGroupId=m["GroupId"])
     require(group["VpcId"] == m["VpcId"] and group["SecurityGroupId"] == m["GroupId"], "安全组与回执不符")
-    routes = api(key, "DescribeRouteEntryList", RegionId=REGION, RouteTableId=m["TableId"],
-                 DestinationCidrBlock=peer["privateIp"] + "/32")
-    pairs = api(key, "ListVpcPeerConnections", RegionId=REGION, VpcId=[m["VpcId"], peer["VpcId"]])
-    require(all(type(data.get("TotalCount")) is int and data["TotalCount"] >= 0
-                for data in (routes, pairs)), "路由或对等连接计数未确认")
-    return routes["TotalCount"], pairs["TotalCount"]
+    target = peer["privateIp"] + "/32"
+    routes = query_rows(api, key, "DescribeRouteEntryList", ("RouteEntrys", "RouteEntry"),
+                        "RouteEntryId", RouteTableId=m["TableId"], DestinationCidrBlock=target, MaxResult=100)
+    require(all(r.get("RouteTableId") == m["TableId"] and r.get("DestinationCidrBlock") == target
+                for r in routes), "路由表或目的地址与查询不符")
+    vpcs = [m["VpcId"], peer["VpcId"]]
+    pairs = query_rows(api, key, "ListVpcPeerConnections", ("VpcPeerConnects",),
+                       "InstanceId", VpcId=vpcs, MaxResults=100)
+    require(all({p["Vpc"]["VpcId"], p["AcceptingVpc"]["VpcId"]} == set(vpcs)
+                for p in pairs), "对等连接端点与查询不符")
+    return len(routes), len(pairs)
 
 
 def main():

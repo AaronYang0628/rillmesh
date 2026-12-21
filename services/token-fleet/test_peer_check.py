@@ -53,10 +53,12 @@ class PeerCheckTests(unittest.TestCase):
             return {**args, "VpcId": m["VpcId"]}
         if action == "DescribeRouteEntryList":
             self.assertEqual(args["DestinationCidrBlock"], "172.19.0.120/32")
-            return {"TotalCount": 0}
+            return {"RouteEntrys": {"RouteEntry": []}}
         if action == "ListVpcPeerConnections":
             self.assertEqual(args["VpcId"], [m["VpcId"], self.second["VpcId"]])
-            return {"TotalCount": 1}
+            return {"TotalCount": 1, "VpcPeerConnects": [
+                {"InstanceId": "pcc-sample", "Vpc": {"VpcId": self.second["VpcId"]},
+                 "AcceptingVpc": {"VpcId": m["VpcId"]}}]}
         self.fail("unexpected cloud operation")
 
     def test_only_pinned_operator_and_distinct_members(self):
@@ -116,3 +118,40 @@ class PeerCheckTests(unittest.TestCase):
             with self.assertRaises(check.Stop):
                 check.save({"test": "fixture"})
             tmp.assert_not_called()
+
+    def test_next_token_without_total_and_invalid_responses(self):
+        params = {"RouteTableId": self.first["TableId"], "DestinationCidrBlock": "172.19.0.120/32"}
+        def fetch(pages):
+            def api(key, action, **args):
+                self.assertEqual(args["RouteTableId"], params["RouteTableId"])
+                self.assertEqual(args["DestinationCidrBlock"], params["DestinationCidrBlock"])
+                return pages[args.get("NextToken")]
+            return check.query_rows(api, {}, "DescribeRouteEntryList", ("RouteEntrys", "RouteEntry"),
+                                    "RouteEntryId", **params)
+        def page(*ids, **kwargs):
+            return {"RouteEntrys": {"RouteEntry": [{"RouteEntryId": i} for i in ids]}, **kwargs}
+        first = page("rte-1", NextToken="second")
+        self.assertEqual(len(fetch({None: first, "second": page("rte-2", NextToken="")})), 2)
+        self.assertEqual(fetch({None: page()}), [])
+        for bad in ({}, {"RouteEntrys": {}}, page(TotalCount=False), page("a", TotalCount=2),
+                    page(NextToken="second"), page("a", NextToken=3)):
+            with self.assertRaises(check.Stop):
+                fetch({None: bad})
+        for last in (page("rte-1"), page("rte-2", NextToken="second"), page("rte-2", TotalCount=3)):
+            with self.assertRaises(check.Stop):
+                fetch({None: first, "second": last})
+
+    def test_wrong_route_or_peer_rejected_even_when_counts_match(self):
+        invalid = {
+            "DescribeRouteEntryList": {"TotalCount": 1, "RouteEntrys": {"RouteEntry": [
+                {"RouteTableId": self.second["TableId"], "RouteEntryId": "rte-1",
+                 "DestinationCidrBlock": "172.19.0.120/32"}]}},
+            "ListVpcPeerConnections": {"TotalCount": 1, "VpcPeerConnects": [
+                {"InstanceId": "pcc-other", "Vpc": {"VpcId": self.first["VpcId"]},
+                 "AcceptingVpc": {"VpcId": "vpc-unrelated"}}]},
+        }
+        for bad in invalid:
+            def api(key, action, **args):
+                return invalid[bad] if action == bad else self.api(key, action, **args)
+            with self.assertRaises(check.Stop):
+                check.read_member({}, self.first, self.second, api)

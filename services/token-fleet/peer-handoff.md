@@ -68,4 +68,6 @@ python3 -IB peer_card.py "$INVENTORY" 120 Accept "$PRIVATE/traffic-120.html" --o
 
 若出现「47 专用身份已核实」后再报「角色回读不匹配」，不必重新创建密钥。先核对安装副本的版本和 STS 返回格式。[AssumeRole](https://help.aliyun.com/zh/ram/developer-reference/api-sts-2015-04-01-assumerole) 中的 `role/角色名/会话名` 与 `assumed-role/角色名/会话名` 是两种会话标识形式。核验时必须匹配完整账号、角色名和会话名，同时核对临时身份类型及两次返回的会话 ID。不能用只含角色名的静态 ARN 代替会话标识。
 
+`DescribeRouteEntryList` 有时省略 `TotalCount`。按 `NextToken` 读完结果后对实际条目计数；若返回了总数，必须与条目数相符。缺少总数和条目列表、重复令牌、重复条目、路由表或目标地址不符时，不能认定「没有路由」。对等连接也要核对两个 VPC 端点。
+
 参考：[RAM 跨账号授权](https://help.aliyun.com/zh/ram/use-cases/use-a-ram-role-to-grant-permissions-across-alibaba-cloud-accounts) · [VPC 对等连接与网段重叠](https://help.aliyun.com/zh/vpc/vpc-peer-to-peer-connection) · [对等连接 RAM 权限](https://help.aliyun.com/zh/vpc/developer-reference/api-vpcpeer-2022-01-01-ram)
