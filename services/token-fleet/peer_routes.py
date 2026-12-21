@@ -4,7 +4,6 @@ import fcntl
 import hashlib
 import ipaddress
 import json
-import os
 from pathlib import Path
 import re
 import sys
@@ -26,12 +25,25 @@ def request(members, state, name):
 
 
 def route(key, spec, *, full=False):
+    dest = ipaddress.IPv4Network(spec["DestinationCidrBlock"])
+
+    def table_identity(row):
+        # Implicit VPC routes can have an empty RouteEntryId. Their prefix
+        # is unique within the table; this key is never used in a mutation.
+        rid = row.get("RouteEntryId")
+        if rid != "":
+            return rid
+        require(row.get("RouteTableId") == spec["RouteTableId"] and row.get("Type") == "System"
+                and row.get("Status") == "Available", "无标识的非系统路由或状态不符")
+        prefix = ipaddress.IPv4Network(row["DestinationCidrBlock"])
+        require(prefix != dest, "目标地址已被系统路由占用")
+        return f"system:{spec['RouteTableId']}:{prefix}"
+
     args = {"RouteTableId": spec["RouteTableId"], "MaxResult": 100, "IpVersion": "ipv4"}
     if not full:
         args["DestinationCidrBlock"] = spec["DestinationCidrBlock"]
     rows = check.query_rows(check.call, key, "DescribeRouteEntryList",
-                            ("RouteEntrys", "RouteEntry"), "RouteEntryId", **args)
-    dest = ipaddress.IPv4Network(spec["DestinationCidrBlock"])
+                            ("RouteEntrys", "RouteEntry"), table_identity if full else "RouteEntryId", **args)
     found = []
     for r in rows:
         require(r["RouteTableId"] == spec["RouteTableId"], "路由表不符")

@@ -94,6 +94,8 @@ python3 -IB verify_peer.py
 
 `peer_connect.py` 分别预检、发起和接收，核对同地域、两端归属、连接方向和 `Activated / Normal`。`peer_routes.py` 先对两端执行主机路由预检，再依次写入和回读。115 端仅指向 `172.29.168.162/32`，120 端仅指向 `172.19.239.145/32`，下一跳为本次连接。`verify_peer.py` 由两端各自绑定本机私有地址，严格验证对方的 TLS 主机名、独立证书和 `/health`，不发送登录、模型或业务请求。443 是连通性检查目标，不能作为 L7 对端回送地址。
 
+全表读取中，阿里云的隐式系统路由可能返回空字符串 `RouteEntryId`。仅当本表 `System` 路由为 `Available` 且非目标主机路由时，才允许用表与规范化网段去重。这个临时标识不用于写入或回滚；目标自定义路由仍须核对真实 ID。
+
 `~/.local/state/traffic-vpc-ops/hangzhou-115-120.json` 保存受限操作回执，不入库。只读复核用 `peer_connect.py --verify` 和 `peer_routes.py --verify`（仍传同一摘要）。失败后先核验云端；不要清空回执或重发结果未知的请求。需要撤回时先排空依赖该链路的业务，再执行：
 
 ```bash

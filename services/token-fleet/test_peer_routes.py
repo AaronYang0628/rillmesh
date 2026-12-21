@@ -95,3 +95,24 @@ class RouteTests(unittest.TestCase):
         with self.assertRaises(pc.check.Stop):
             self.reconcile()
         self.assertFalse(self.writes)
+
+    def test_empty_provider_ids_only_for_unique_implicit_routes_across_pages(self):
+        spec = routes.request(self.members, self.state, "115")
+        first = dict(RouteTableId=spec["RouteTableId"], RouteEntryId="", Type="System",
+                     DestinationCidrBlock="100.64.0.0/10", Status="Available")
+        second = {**first, "DestinationCidrBlock": "192.168.16.0/20"}
+        def read(key, action, **args):
+            if args.get("NextToken") == "second":
+                return {"RouteEntrys": {"RouteEntry": [second]}, "NextToken": ""}
+            return {"RouteEntrys": {"RouteEntry": [first]}, "NextToken": "second"}
+        with patch.object(pc.check, "call", read):
+            self.assertIsNone(routes.route("115", spec, full=True))
+            with self.assertRaises(pc.check.Stop):
+                routes.route("115", spec)
+            for diff in ({"Type": "Custom"}, {"RouteTableId": "vtb-unrelated"}, {"Status": "Pending"},
+                         {"DestinationCidrBlock": "172.19.0.0/24"},
+                         {"DestinationCidrBlock": spec["DestinationCidrBlock"]},
+                         {"DestinationCidrBlock": first["DestinationCidrBlock"]}):
+                second = {**first, "DestinationCidrBlock": "192.168.16.0/20", **diff}
+                with self.assertRaises(pc.check.Stop):
+                    routes.route("115", spec, full=True)

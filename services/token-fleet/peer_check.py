@@ -187,7 +187,7 @@ def query_rows(api, key, action, path, identity, **filters):
         require(isinstance(items, list), label)
         for row in items:
             require(isinstance(row, dict), label)
-            rid = row.get(identity)
+            rid = identity(row) if callable(identity) else row.get(identity)
             require(isinstance(rid, str) and rid and rid not in rows, label)
             rows[rid] = row
         if token in (None, ""):
