@@ -60,8 +60,12 @@ class SLBProjection(unittest.TestCase):
                 slb.project(self.inventory, {**self.policy, **bad}, self.directory, self.now)
 
     def test_private_network_is_complete_and_distinct(self):
-        net = {"115": "10.2.0.1", "120": "172.20.0.1"}
+        net = {key: f"10.2.0.{index}" for index, key in enumerate(self.policy["weights"], 1)}
+        net["120"] = "172.20.0.1"
         self.assertEqual(slb.routes(self.inventory, "115", network=net)["network"], net)
+        for missing in net:
+            with self.assertRaises(ValueError):
+                slb.routes(self.inventory, "115", network={k: v for k, v in net.items() if k != missing})
         for bad in [{}, {**net, "120": "8.8.8.8"}, {**net, "115": net["120"]}, {**net, "47": "10.1.2.3"}]:
             with self.assertRaises(ValueError):
                 slb.routes(self.inventory, "115", network=bad)
