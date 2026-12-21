@@ -195,38 +195,59 @@ systemctl is-active --quiet traffic-slb.service
     run("systemctl","is-active","--quiet",feed)
 
 
-def extend(inv, n, peer):
-    """Only extend the original test front with an independently commissioned neighbor."""
-    require(n == "115" and peer in ("e04", "e05"), "staging only")
+def staged_routes(inv, n):
+    require(n in NODES, "unknown front")
+    config = slb.read(CONF/f"routes-{n}.json")
+    require(config == routes(inv, n, config["members"][1:]), "unexpected starting set")
+    require(remote(n, "cat /etc/traffic-slb/routes.json") == encoded(config), "front drift")
+    # A staging change must never stop a serving process.
+    guard = ("systemctl is-active --quiet haproxy\n"
+             "test -r /etc/haproxy/haproxy.cfg\n"
+             "if grep -q 23443 /etc/haproxy/haproxy.cfg; then exit 1; fi" if n=="47" else
+             f"systemctl is-active --quiet {NODES[n][3]}-direct\n"
+             f'case "$(systemctl show {NODES[n][3]}-direct -p ExecStart --value)" in *-slb*) exit 1;; esac')
+    remote(n, guard + """
+openssl x509 -in /etc/traffic-slb/front.pem -noout -issuer | grep -q 'CN = token.72602.space'
+openssl verify -CAfile /etc/traffic-slb/front.pem -check_ss_sig /etc/traffic-slb/front.pem
+""")
+    return config
+
+
+def change_routes(n, config):
     location = CONF/f"routes-{n}.json"
-    original = slb.read(location)
-    current = original["members"]
-    require(current[:2] == ["115", "120"] and peer not in current and
-            original == routes(inv, n, current[1:]), "unexpected starting set")
-    reciprocal = slb.read(CONF/f"routes-{peer}.json")
-    require(reciprocal == routes(inv, peer, [n]), "unverified reverse route")
-    expected = routes(inv, n, [*current[1:],peer])
+    feed = f"traffic-slb-feed@{n}.service"
+    admin("systemctl","stop",feed)
+    remote(n,"systemctl stop traffic-slb.service")
+    put(n,"/etc/traffic-slb/routes.json",encoded(config),replace=True)
+    admin("install","-m0644","/dev/stdin",str(location)+".next",data=encoded(config))
+    admin("mv","-T",str(location)+".next",location)
+    remote(n,"rm -f /run/traffic-slb/state.json")
+    start(n)
+
+
+def extend(inv, n, peer):
+    """Only add a directly validated, reciprocal path to testing fronts."""
+    require(n in NODES and peer in NODES and n!=peer,"invalid pair")
+    previous = {k:staged_routes(inv,k) for k in (n,peer)}
+    updated = {}
     for a,b in ((n,peer),(peer,n)):
         verify_path((a,b))
-    require(remote(n, "cat /etc/traffic-slb/routes.json") == encoded(original), "front drift")
-    remote(n, """
-case "$(systemctl show token-secondary-direct -p ExecStart --value)" in *-slb*) exit 1;; esac
-openssl x509 -in /etc/traffic-slb/front.pem -noout -issuer | grep -q 'CN = token.72602.space'
-""")
-    feed = f"traffic-slb-feed@{n}.service"
-    def change(config):
-        admin("systemctl","stop",feed)
-        remote(n,"systemctl stop traffic-slb.service")
-        put(n,"/etc/traffic-slb/routes.json",encoded(config),replace=True)
-        admin("install","-m0644","/dev/stdin",str(location)+".next",data=encoded(config))
-        admin("mv","-T",str(location)+".next",location)
-        remote(n,"rm -f /run/traffic-slb/state.json")
-        start(n)
+        current = previous[a]["members"]
+        if b not in current:
+            updated[a] = routes(inv, a, [*current[1:],b])
+    attempted = []
     try:
-        change(expected)
+        for key, target in updated.items():
+            require(staged_routes(inv, key)==previous[key],"front changed")
+            attempted.append(key)
+            change_routes(key,target)
+        for key, other in ((n,peer),(peer,n)):
+            require(staged_routes(inv,key)==updated.get(key,previous[key]),"mismatched readback")
+            remote(key, f"""timeout 28 bash -ec 'until curl -q --noproxy "*" -fs --max-time 3 http://127.0.0.1:23444/metrics | grep -Fxq "slb_ready{{node=\\"{other}\\"}} 1"; do sleep 1; done'""")
     except Exception:
-        if remote(n, "cat /etc/traffic-slb/routes.json") in (encoded(original),encoded(expected)):
-            change(original)
+        for key in reversed(attempted):
+            if remote(key, "cat /etc/traffic-slb/routes.json") in (encoded(previous[key]),encoded(updated[key])):
+                change_routes(key,previous[key])
         raise
 
 

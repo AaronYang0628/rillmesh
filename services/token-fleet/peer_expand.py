@@ -56,7 +56,9 @@ def select(cfg, sides):
 
 def run(phase, sides, fingerprint):
     cfg = check.load_config()
-    name = "mesh-complete.json" if sides in REMAINING else "mesh-members.json"
+    name = "mesh-members.json"
+    if sides in REMAINING:
+        name = "mesh-grants-5/mesh-47.json" if "47" in sides else "mesh-complete.json"
     raw = check.private_file(check.STATE / name)
     require(hashlib.sha256(raw).hexdigest() == fingerprint, "新清单版本不匹配")
     mesh = json.loads(raw)
@@ -67,6 +69,8 @@ def run(phase, sides, fingerprint):
         prior = json.loads(check.private_file(check.STATE / "mesh-members.json"))
         require(prior["operator"] == mesh["operator"] and all(
             mesh["members"][n] == prior["members"][n] for n in ADDRESSES), "原成员回执不符")
+        center = json.loads(check.private_file(check.STATE / "mesh-grants-5/receipt-47.json"))
+        require(mesh["members"]["47"] == center, "本地角色或网络回执不符")
     journal = pc.journal_for(sides)
     require(not os.path.lexists(pc.journal_for(sides[::-1])), "已有反向连接回执")
     state = (json.loads(check.private_file(journal)) if os.path.lexists(journal) else
