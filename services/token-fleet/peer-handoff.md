@@ -80,4 +80,26 @@ python3 -IB peer_card.py "$INVENTORY" 120 Accept "$PRIVATE/traffic-120.html" --o
 
 该命令先复用两端只读检查。若已存在目标主机路由或匹配的对等连接，停止并核实原有资源。仅对 115 再申请一次限于发起操作的短会话，核对其临时身份。发送前核对实际 HTTPS 表单中唯一的 `DryRun=true`，没有真实创建模式。只有阿里云明确返回 `DryRunOperation` 才算通过，不能据此认定接收端、路由或业务流量已就绪。遇到身份不匹配或不确定的结果，先核实状态，不重复提交。
 
+## 已授权的 115 ↔ 120 互联
+
+由 `72602-minipc` 上的维护代理操作。核对两端所有者、交换机所绑的表和 `members.json` 与本次批准清单一致，`APPROVED_SHA256` 必须来自事先核对过的清单。以下步骤分别执行，上一阶段两端回读不一致时停止。
+
+```bash
+cd /home/aaron/Ops/ops-private/services/token-fleet
+py=/home/aaron/.local/venvs/alidns/bin/python
+"$py" -IB peer_connect.py --connect "$APPROVED_SHA256"
+"$py" -IB peer_routes.py --routes "$APPROVED_SHA256"
+python3 -IB verify_peer.py
+```
+
+`peer_connect.py` 分别预检、发起和接收，核对同地域、两端归属、连接方向和 `Activated / Normal`。`peer_routes.py` 先对两端执行主机路由预检，再依次写入和回读。115 端仅指向 `172.29.168.162/32`，120 端仅指向 `172.19.239.145/32`，下一跳为本次连接。`verify_peer.py` 由两端各自绑定本机私有地址，严格验证对方的 TLS 主机名、独立证书和 `/health`，不发送登录、模型或业务请求。443 是连通性检查目标，不能作为 L7 对端回送地址。
+
+`~/.local/state/traffic-vpc-ops/hangzhou-115-120.json` 保存受限操作回执，不入库。只读复核用 `peer_connect.py --verify` 和 `peer_routes.py --verify`（仍传同一摘要）。失败后先核验云端；不要清空回执或重发结果未知的请求。需要撤回时先排空依赖该链路的业务，再执行：
+
+```bash
+"$py" -IB peer_routes.py --rollback "$APPROVED_SHA256"
+```
+
+仅删除回执中的路由，必须同时匹配标识、表、目标、名称和唯一下一跳。删除后核对两个目标均已消失。此权限不包含删除对等连接；如需彻底解除连接，由任一账号持有人在控制台核对后删除。以上流程不调整安全组、DNS 权重或网关监听器。
+
 参考：[RAM 跨账号授权](https://help.aliyun.com/zh/ram/use-cases/use-a-ram-role-to-grant-permissions-across-alibaba-cloud-accounts) · [VPC 对等连接与网段重叠](https://help.aliyun.com/zh/vpc/vpc-peer-to-peer-connection) · [对等连接 RAM 权限](https://help.aliyun.com/zh/vpc/developer-reference/api-vpcpeer-2022-01-01-ram)
