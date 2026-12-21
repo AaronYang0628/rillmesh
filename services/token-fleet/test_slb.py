@@ -1,5 +1,6 @@
 """Synthetic local inputs only. No cloud SDK, subprocess or network."""
 import json
+import io
 from pathlib import Path
 import sys
 import tempfile
@@ -7,6 +8,7 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import slb
+from slb_stream import receive
 
 
 class SLBProjection(unittest.TestCase):
@@ -56,3 +58,28 @@ class SLBProjection(unittest.TestCase):
                     {"weights": {**self.policy["weights"], "120": True}}, {"address": "example.invalid"}]:
             with self.assertRaises(ValueError):
                 slb.project(self.inventory, {**self.policy, **bad}, self.directory, self.now)
+
+    def test_private_network_is_complete_and_distinct(self):
+        net = {"115": "10.2.0.1", "120": "172.20.0.1"}
+        self.assertEqual(slb.routes(self.inventory, "115", network=net)["network"], net)
+        for bad in [{}, {**net, "120": "8.8.8.8"}, {**net, "115": net["120"]}, {**net, "47": "10.1.2.3"}]:
+            with self.assertRaises(ValueError):
+                slb.routes(self.inventory, "115", network=bad)
+        slb.publish(self.directory / "p47-load.json", self.sample)
+        opt = {**self.policy, "weights": {**self.policy["weights"], "47": 1}}
+        self.assertEqual(slb.project(self.inventory, opt, self.directory, self.now, True)["nodes"]["47"]["limit"], 24)
+
+    def test_telemetry_stream_preserves_last_good_file_on_replay_and_injection(self):
+        target = self.directory / "state.json"
+        routes = slb.routes(self.inventory, "120")
+        good = self.result()
+        def push(data):
+            receive(io.BytesIO(data), routes, target, lambda: self.now)
+        raw = json.dumps(good).encode() + b"\n"
+        push(raw)
+        for bad in (raw, raw[:-1], b"x"*8193, raw.replace(b'"nodes"', b'"nodes":{},"nodes"'),
+                    json.dumps({**good, "at": self.now + 4000}).encode() + b"\n",
+                    json.dumps({**good, "at": self.now + 1, "destination": "other"}).encode() + b"\n"):
+            with self.assertRaises(ValueError):
+                push(bad)
+            self.assertEqual(target.read_bytes(), raw)

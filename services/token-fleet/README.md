@@ -151,7 +151,7 @@ files matched docs `48ae51b`. These are recovery references for the original
 three records only. Do not reset an entire operational checkout: extract the
 specific files to a staging directory and verify them against the backup.
 
-## Request-level balancing (offline prototype)
+## Request-level balancing (isolated integration)
 
 The account owning 47 is the designated management account, not a transit
 router. See the [cross-account handoff](peer-handoff.md) for the proposed
@@ -166,7 +166,8 @@ peer links. Verify both security groups and a separately authenticated
 private channel to each actual worker before putting L7 on a public path.
 Do not target public SNI listeners or expose the loopback edge or metrics
 port. Verify the bypass first, then canary the lower-traffic front and
-observe real traffic before switching the second. Keep 47 on passthrough.
+observe real traffic before switching the second. The [47 compressor](primary-mode.md)
+is separate from mesh membership; 47 remains outside the live peer policy.
 
 `slb.py` reads local numeric fixtures and renders two inputs for the separate
 `scripts/token-gateway/cmd/traffic-slb` binary in the docs repository. No
@@ -174,13 +175,15 @@ listener, SSH, credentials, AliDNS, installer or timer is involved. Use a
 private scratch directory, not the live runtime or installed checkout.
 
 ```sh
-python3 -IB slb.py --output "$TMP/routes.json" routes --local 115
+python3 -IB slb.py --output "$TMP/routes.json" routes --local 115 --network "$PRIVATE_NETWORK"
 python3 -IB slb.py --output "$TMP/state.json" state \
   --policy "$TMP/policy.json" --metrics "$TMP/measurements"
 ```
 
-`routes.json` contains only the membership, local worker (empty for an
-independent front) and the revision. The policy schema is
+`routes.json` contains the membership, local worker (empty for an
+independent front), revision and optional exact member-to-private-IPv4 mapping.
+`--include-p47` is only for separate validation of the shared entry; apply
+it consistently to routes and state. The policy schema is
 `{"fleet":"<same revision>","weights":{"115":4,"120":5}}`. Supply every
 registered dedicated worker, never 47 or staged nodes. Relative weights
 0–100 are not DNS percentages. Set a worker to zero here before withdrawing
@@ -191,7 +194,28 @@ State is a per-worker projection of the existing 10-second measurements:
 timestamp, weight, synchronized limit, larger in-flight gauge, host transmit
 kbps and planned kbps. Incomplete, stale or unsynchronized samples withdraw
 only that member. Do not send raw measurements, policy inputs, log files,
-inventory record IDs or credentials to a front. Distribution of the bounded
-state over independent authenticated channels and direct private peer links
-remains a separate acceptance task. The local L7 counters, original gateway
+inventory record IDs or credentials to a front. The local L7 counters, original gateway
 rejections and application 5xx counts have different meanings.
+
+`slb_stream.py send --policy "$POLICY"` emits bounded numeric JSON every five
+seconds. It requires the operator on minipc, current pinned inventory and
+matching provider snapshot. It cannot add an uncommissioned slot, increase
+a policy weight or revive a paused DNS entry. Inventory drift stops the
+sender. Use a dedicated SSH key per receiving host, pinned host key and
+canonical alias, with only a forced `python3 -IB /opt/traffic-slb/slb_stream.py receive`
+command under a restricted service account (no TTY, forwarding, or arbitrary
+command). Send stdin without an SSH command. Keep `/etc/traffic-slb/routes.json`
+root-owned, `/run/traffic-slb/` private to the receiver with group read for
+the scheduler, and use `-state /run/traffic-slb/state.json`. The receiver
+rejects replay, stale data and partial membership; writes are atomic.
+
+Before exposing any new ingress, verify exact /32 security-group grants for
+private TCP 23445, both host routes and the per-host mTLS identities. Test
+removing the feed, process loss, recovery, and local bypass on `:23444/ready`.
+An expired sample stops new scheduling. The ingress `-slb` flag is opt-in;
+restore the original direct router to roll back and drain existing streams.
+The loopback acceptance script does not activate mesh routing: build
+`go test -mod=readonly -c -o "$TMP/slb.test" ./cmd/traffic-slb` from
+`scripts/token-gateway`, then run `python3 -IB verify_slb.py "$TMP/slb.test"`
+here. It temporarily forwards three pinned SSH paths on minipc and only
+dispatches `GET /health`. This is not proof of direct ECS-to-ECS connectivity.
