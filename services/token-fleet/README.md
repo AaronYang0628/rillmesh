@@ -243,8 +243,9 @@ The account owning 47 is the designated management account, not a transit
 router. See the [cross-account handoff](peer-handoff.md) for the proposed
 per-account roles. A designation or template is not evidence of a live grant.
 
-115 has three non-transitive Hangzhou peers: 120, e04 and e05. Each has one
-host route per direction. All six private paths passed directed TLS 1.3,
+47 and 115 peer directly with each other and each has three additional
+non-transitive Hangzhou peers: 120, e04 and e05. Each pair has one
+host route per direction. All fourteen private paths passed directed TLS 1.3,
 independent certificate and `/health` checks.
 Use the [peer verification and rollback procedure](peer-handoff.md) to
 reconfirm live state. The four existing SSH returns to minipc are not direct
@@ -253,11 +254,11 @@ private channel to each actual worker before putting L7 on a public path.
 Do not target public SNI listeners or expose the loopback edge or metrics
 port. Verify the bypass first, then canary the lower-traffic front and
 observe real traffic before switching the second. The [47 compressor](primary-mode.md)
-is separate from mesh membership; 47 remains outside the live peer policy.
+is separate from mesh membership; 47 participates in private validation only.
 
-The four isolated fronts use private TCP 23445 and an individual feed per
-front. 115 maps only to itself, 120, e04 and e05; each of the latter three
-maps to itself and 115. The public gateways continue to serve directly.
+The five isolated fronts use private TCP 23445 and an individual feed per
+front. 47 and 115 can select all five; each of 120, e04 and e05 can select
+itself, 47 and 115. The public gateways continue to serve directly.
 Only uncredentialed directed checks passed: health, login UI, Helper, and
 expected API and WebSocket authentication rejection. This does not certify
 authenticated streaming, public failover or model requests.
@@ -276,9 +277,9 @@ python3 -IB slb.py --output "$TMP/state.json" state \
 `routes.json` contains the membership, local worker (empty for an
 independent front), revision and optional exact member-to-private-IPv4 mapping.
 `--include-p47` is only for separate validation of the shared entry; apply
-it consistently to routes and state. The policy schema is
-`{"fleet":"<same revision>","weights":{"115":4,"120":5}}`. Supply every
-registered dedicated worker, never 47 or staged nodes. Relative weights
+it consistently to routes and state. The five-front private test policy is
+`{"fleet":"<same revision>","weights":{"47":1,"115":1,"120":1,"e04":1,"e05":1}}`.
+Supply every registered dedicated worker; exclude staged nodes. Relative weights
 0–100 are not DNS percentages. Set a worker to zero here before withdrawing
 it in DNS; DNS changes alone do not drain L7. Never let a change of DNS
 weights implicitly add a backend.
@@ -356,3 +357,15 @@ temporarily replaces `/run/traffic-slb/state.json` must preserve its
 `traffic-feed:traffic-slb` ownership and 0640 mode. A fresh SSH receiver
 must read the previous generation to prevent replay. Recheck live origin
 metrics, key restrictions and SSH identity after each change.
+
+The primary has restricted interpreter and `/opt` traversal. Do not broaden
+directory permissions. Build `./cmd/traffic-feed` statically with `CGO_ENABLED=0`
+alongside `./cmd/traffic-slb`. For verified private neighbors only, use
+`install-47 "$RECEIVER" "$FEED_SHA256" "$BINARY" "$SLB_SHA256" 47 ...`.
+Its forced SSH command `traffic-feed-v1` is handled by the restricted account's
+Go login executable under `/usr/local/libexec/traffic-slb/`, not a shell.
+Only canonical compact, sorted JSON lines are accepted; preserve this format
+for isolated tests and reconnects. `extend A B` checks both staging-only
+listeners, validates direct TLS in both directions, adds only missing reciprocal
+members, and rechecks readiness. It must never be used on publicly serving
+fronts. Public HAProxy routing is outside this procedure.
