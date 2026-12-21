@@ -1,5 +1,30 @@
 # 47 · Token 压缩开关
 
+2026-12-21 已部署并通过 Traffic 的同一控制 socket 开启。只对
+`token.72602.space` 的新 TLS 连接选择压缩后端。47 的 DNS 身份和主站
+全站采集仍按 `passthrough` 记录，**实际开关以 HAProxy 运行态为准**。
+HAProxy reload / 重启后默认透传；确认配置、证书、配对限额和回程均正常，
+刷新 Traffic 状态后按需重新开启。不要依靠 DNS 比例判断是否已开启。
+
+* 47：`token-p47-edge.service`，`/usr/local/bin/token-p47-gateway`，私有配置和
+  独立证书在 `/etc/token-p47/`。`/etc/token-primary/before-compression.cfg` 为
+  首次部署前备份。恢复前核对其后的共享入口变更，不直接覆盖新配置。
+* minipc：`token-p47-origin.service`、`token-p47-limit.socket`、`token-p47-metrics.service`、
+  `token-p47-cert.timer`。用户服务 `token-p47-link@19861`、`token-p47-link@19865`。
+  `/opt/token-p47/candidate/verify-private.sh` 核验二进制及两条 mTLS 链路；压缩中运行
+  `python3 -IB /opt/token-p47/candidate/verify-ingress.py --receipt` 核验独立证书及业务路由。
+  证书使用 `application` 中 `token-p47-*` 的 CertificateRequest 和现有
+  `lets-encrypt` HTTP-01 签发；密钥仅留 47。续签与其他入口独立。
+* 专属统计 `/run/uptime-traffic/p47-load.json` 和 `p47-incidents.json`。
+  读取总请求数时注意包含 HAProxy 健康检查；`encoded`、`plain`、`wire` 仅统计
+  满足压缩条件的请求。47 的 `/usr/bin`、`/proc`、`/sys` 对普通用户不可遍历，
+  采集程序只预开固定只读文件，降至 nobody 后再读取和请求 loopback 指标。
+  独立并发初始验收 24，核对 `totals.originLimit` 和 `history[-1].limit` 一致。
+* 上线前使用 `CANDIDATE_LINK_INSTANCE=p47` 的隔离 fixture 验证六路并发、字节一致性、
+  SSE 取消和不重放。**生产 origin 运行时不可运行 fixture**。上线实测开启、切回透传、
+  再次开启，核对独立/原证书、存量 TLS 连接、其他 SNI 和 6 个 HAProxy frontend。
+  邮件的 `mailu` server 无主动检查，`no check` 是原始状态；检查须比对变更前基线。
+
 API: `GET /traffic/primary-mode` / `POST`，沿用管理员校验和同源保护。
 主机服务只接受 UID 65532 的 `/mode` 请求，通过固定的 `ecs-99`、严格主机密钥校验和
 固定程序读取 HAProxy master socket。不得将管理 socket、SSH 或配置文件交给 Pod。
@@ -26,7 +51,9 @@ python3 -IB prepare_primary.py --hostname "$PRIMARY_HOST" --fingerprint "$PRIMAR
   --ingress "$INGRESS_CLUSTER_IP" "$NEW_DIRECTORY"
 ```
 
-核验 `SHA256SUMS` 和 `minipc/check-alias`。只使用 `/etc/token-p47`、`/opt/token-p47/candidate`
+核验 `SHA256SUMS` 和 `minipc/check-alias`。47 上 `/opt` 仅 root 可进入，使用
+`/usr/local/bin/token-p47-gateway`（root:root 0755），不放宽 `/opt` 的权限。
+使用 `/etc/token-p47`、minipc 上的 `/opt/token-p47/candidate`
 和单独的 `token-p47` 身份。回源端 19861、19865，指标 19862 和 47 本机 19844，
 控制 socket `limit-p47.sock`。保留现有 `token-primary-metrics` 全站采样；压缩专属采样
 和配对限额需单独验收。`verify-ingress.py` 验证切入后的公网证书，不能替代切入前的

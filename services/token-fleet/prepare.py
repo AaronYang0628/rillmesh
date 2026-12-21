@@ -64,6 +64,8 @@ def render(inventory, slot, alias, hostname, fingerprint, ingress, out, *, prima
     # Generate units from typed values, never from a shell-supplied command.
     for side, role in (("edge", "edge"), ("minipc", "origin")):
         local = role == "origin"
+        binary = ("/usr/local/bin/token-p47-gateway" if primary and not local
+                  else f"/opt/{service}/candidate/token-gateway")
         dependencies = f"Requires={service}-limit.socket\nAfter={service}-limit.socket\n" if local else ""
         control = (f"Sockets={service}-limit.socket\nStateDirectory={service}-limit\nStateDirectoryMode=0700\n"
                    f"Environment=TOKEN_LIMIT_CONTROL=1 TOKEN_LIMIT_INSTANCE={slot}\n") if local else ""
@@ -87,7 +89,7 @@ Type=exec
 DynamicUser=yes
 {control}Environment=GOMAXPROCS=2 GOMEMLIMIT={320 if local else 256}MiB
 EnvironmentFile=/etc/{service}/{role}.conf
-{credentials}ExecStart=/opt/{service}/candidate/token-gateway -mode={role} -host=token.72602.space {bind} {cert} -link-ca=%d/link-ca
+{credentials}ExecStart={binary} -mode={role} -host=token.72602.space {bind} {cert} -link-ca=%d/link-ca
 Restart=on-failure
 RestartSec=5s
 TimeoutStopSec=615s
@@ -149,7 +151,7 @@ WantedBy=default.target
                    "metrics/token-wrq-metrics.service"],
     }.items():
         for name in names:
-            if primary and (name == "token-wrq-direct.service" or name.startswith("metrics/")):
+            if primary and name == "token-wrq-direct.service":
                 # 47 already owns HAProxy and the primary whole-host collector.
                 # Never install a dedicated listener or replace its sampler.
                 continue
@@ -167,6 +169,16 @@ WantedBy=default.target
             if primary and name == "verify-ingress.py":
                 # Use only the public pinned edge for post-cutover verification.
                 text = text.replace(" token-p47-direct.service", "")
+            if primary and name == "verify-private.sh":
+                text = text.replace('/opt/token-p47/candidate/token-gateway | sha256sum',
+                                    '/usr/local/bin/token-p47-gateway | sha256sum')
+            if primary and name == "metrics/sample.sh":
+                emit("minipc/metrics/sample_p47.py", Path(__file__).with_name("sample_p47.py").read_text())
+                continue
+            if primary and name == "metrics/collect.py":
+                text = text.replace('"sample.sh"', '"sample_p47.py"').replace(
+                    "exec /usr/bin/setpriv --reuid=nobody --regid=nogroup --clear-groups --no-new-privs /bin/sh -s",
+                    "exec /usr/bin/python3 -IB -")
             if name.endswith("-metrics.service"):
                 text = text.replace("ExecStart=", f"ExecStartPre=/opt/{service}/candidate/check-alias\nExecStart=")
             emit(f"{side}/{name.replace('wrq', slot)}", text)
