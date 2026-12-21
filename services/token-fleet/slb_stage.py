@@ -125,7 +125,7 @@ chmod {mode} "$tmp"
 
 def preflight(n):
     remote(n,r"""
-for p in /etc/traffic-slb /opt/traffic-slb /run/traffic-slb /var/lib/traffic-feed /etc/tmpfiles.d/traffic-slb.conf /etc/systemd/system/traffic-slb.service; do
+for p in /etc/traffic-slb /opt/traffic-slb /usr/local/libexec/traffic-slb /run/traffic-slb /var/lib/traffic-feed /etc/tmpfiles.d/traffic-slb.conf /etc/systemd/system/traffic-slb.service; do
     [[ ! -e $p && ! -L $p ]]
 done
 for u in traffic-feed traffic-slb; do
@@ -139,18 +139,27 @@ sshd -t
     require(not os.path.lexists(STATE/("feed-"+n)) and not os.path.lexists(CONF/f"routes-{n}.json"), "previous enrollment")
 
 
-def install(n, binary, config):
+def install(n, binary, config, receiver=None):
+    require((n == "47") == bool(receiver), "47 requires the restricted login receiver")
     preflight(n)
     key = STATE/("feed-"+n)
     run("ssh-keygen","-q","-t","ed25519","-f",key,"-N","","-C","traffic-feed-"+n)
     public = key.with_suffix(".pub").read_text().strip()
     require(re.fullmatch("ssh-ed25519 [A-Za-z0-9+/=]+ traffic-feed-"+n,public), "feed key")
     forced = 'restrict,command="/usr/bin/python3 -IB /opt/traffic-slb/slb_stream.py receive" '
+    runtime = "/opt/traffic-slb"
+    shell = "/bin/sh"
+    if receiver:
+        runtime = "/usr/local/libexec/traffic-slb"
+        shell = runtime + "/traffic-feed"
+        forced = 'restrict,command="traffic-feed-v1" '
+        remote(n, f"install -d -m0755 {runtime}")
+        put(n,shell,receiver,"0755")
     name = f"worker-{n}.traffic.internal"
     csr = remote(n,f"""
 useradd --system --user-group --no-create-home --shell /usr/sbin/nologin traffic-slb
-useradd --system --user-group --no-create-home --home-dir /var/lib/traffic-feed --shell /bin/sh traffic-feed
-install -d -m0755 /opt/traffic-slb /etc/traffic-slb /var/lib/traffic-feed /var/lib/traffic-feed/.ssh
+useradd --system --user-group --no-create-home --home-dir /var/lib/traffic-feed --shell {shell} traffic-feed
+install -d -m0755 {runtime} /etc/traffic-slb /var/lib/traffic-feed /var/lib/traffic-feed/.ssh
 cd /etc/traffic-slb
 openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out worker.key
 openssl req -new -key worker.key -subj /CN={name} -out worker.csr
@@ -168,9 +177,11 @@ cat worker.csr
     put(n,"/etc/traffic-slb/mesh-ca.pem",admin("cat",CA/"ca.pem"))
     put(n,"/etc/traffic-slb/worker.pem",cert)
     put(n,"/etc/traffic-slb/routes.json",encoded(config))
-    put(n,"/opt/traffic-slb/traffic-slb",binary,"0755")
-    put(n,"/opt/traffic-slb/slb_stream.py",(HERE/"slb_stream.py").read_bytes())
-    put(n,"/etc/systemd/system/traffic-slb.service",(HERE/SERVICE).read_bytes())
+    put(n,runtime+"/traffic-slb",binary,"0755")
+    if not receiver:
+        put(n,runtime+"/slb_stream.py",(HERE/"slb_stream.py").read_bytes())
+    unit = (HERE/SERVICE).read_text().replace("/opt/traffic-slb/",runtime+"/")
+    put(n,"/etc/systemd/system/traffic-slb.service",unit.encode())
     put(n,"/etc/tmpfiles.d/traffic-slb.conf",b"d /run/traffic-slb 2750 traffic-feed traffic-slb -\n")
     put(n,"/var/lib/traffic-feed/.ssh/authorized_keys",(forced+public+"\n").encode())
     remote(n,f"""
@@ -273,7 +284,13 @@ def main():
         return
     if action=="extend" and len(args)==2:
         return extend(inv,*args)
-    if action=="install":
+    if action in ("install","install-47"):
+        receiver = None
+        if action=="install-47":
+            path, digest, *args = args
+            receiver = Path(path).read_bytes()
+            require(args[2]=="47" and hashlib.sha256(receiver).hexdigest()==digest
+                    and receiver.startswith(b"\x7fELF"),"receiver identity")
         binary, checksum, n, *peers = args
         config = routes(inv,n,peers)
         data = Path(binary).read_bytes()
@@ -281,7 +298,7 @@ def main():
         for peer in peers:
             verify_path((n,peer))
             verify_path((peer,n))
-        return install(n,data,config)
+        return install(n,data,config,receiver)
     require(action in ("start","inspect","preflight") and args and set(args)<=NODES.keys(),"action")
     for n in args:
         {"start":start,"inspect":inspect,"preflight":preflight}[action](n)

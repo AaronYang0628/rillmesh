@@ -99,7 +99,7 @@ def send(policy_path, front=None):
                 raise ValueError("unknown front")
             routes = slb.read(policy_path.parent / f"routes-{front}.json")
             state = narrow(state, routes, front)
-        print(json.dumps(state, separators=(",", ":"), allow_nan=False), flush=True)
+        print(json.dumps(state, separators=(",", ":"), sort_keys=True, allow_nan=False), flush=True)
         time.sleep(5)
 
 
