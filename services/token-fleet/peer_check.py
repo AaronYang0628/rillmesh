@@ -114,7 +114,7 @@ def error_category(exc):
             return "域名解析失败"
         if isinstance(exc, TimeoutError) or kind in ("ConnectTimeout", "ReadTimeout", "Timeout"):
             return "请求超时"
-        inner = getattr(exc, "inner_exception", None) or getattr(exc, "reason", None)
+        inner = getattr(exc, "inner_exception", None) or getattr(exc, "reason", None) or exc.__context__
         if not isinstance(inner, BaseException):
             if isinstance(exc, ConnectionError) or kind in ("ConnectionError", "ProxyError"):
                 return "网络连接失败"
@@ -148,9 +148,21 @@ def call(key, action, **params):
 
 
 def authenticate(source, cfg, api):
-    who = api(source, "GetCallerIdentity")
+    who = identify(source, api)
     require(who["IdentityType"] == "RAMUser" and who["Arn"] == cfg["operator"] and
             str(who["AccountId"]) == cfg["operator"].split(":")[3], "不是 47 的 traffic-vpc-ops，停止")
+
+
+def identify(key, api):
+    # Exactly one retry for a transient identity lookup. Never retry a
+    # mismatched identity, permission error, role issuance or network change.
+    try:
+        return api(key, "GetCallerIdentity")
+    except Stop as exc:
+        if str(exc) not in {"GetCallerIdentity：请求超时", "GetCallerIdentity：网络连接失败",
+                            "GetCallerIdentity：云端服务暂不可用"}:
+            raise
+    return api(key, "GetCallerIdentity")
 
 
 def query_rows(api, key, action, path, identity, **filters):
@@ -187,12 +199,7 @@ def query_rows(api, key, action, path, identity, **filters):
     raise Stop(label)
 
 
-def read_member(source, m, peer, api):
-    session = "traffic-check-" + m["Node"]
-    # Intersect the member role with a read-only policy even if it permits writes.
-    policy = {"Version": "1", "Statement": [{"Effect": "Allow", "Action": READS, "Resource": "*"}]}
-    grant = api(source, "AssumeRole", RoleArn=m["MemberRoleArn"], RoleSessionName=session,
-                DurationSeconds=900, Policy=json.dumps(policy, separators=(",", ":")))
+def verified_session(grant, m, session, api):
     # AssumeRole can return role/<name>/<session>, whereas GetCallerIdentity
     # documents assumed-role/<name>/<session>. Pin the complete resource in
     # either representation, and bind the second response to this grant.
@@ -206,10 +213,21 @@ def read_member(source, m, peer, api):
     key = dict(access_key_id=c["AccessKeyId"], access_key_secret=c["AccessKeySecret"],
                security_token=c["SecurityToken"])
     require(all(key.values()), "临时授权不完整")
-    who = api(key, "GetCallerIdentity")
-    require(who.get("IdentityType") == "AssumedRoleUser" and str(who.get("AccountId")) == role.split(":")[3]
-            and who.get("Arn") in expected and who.get("PrincipalId") == principal,
-            "临时身份不匹配")
+    who = identify(key, api)
+    require(who.get("IdentityType") == "AssumedRoleUser", "临时身份类型不匹配")
+    require(str(who.get("AccountId")) == role.split(":")[3], "临时身份账号不匹配")
+    require(who.get("Arn") in expected, "临时身份角色或会话名不匹配")
+    require(who.get("PrincipalId") == principal, "临时身份会话编号不匹配")
+    return key
+
+
+def read_member(source, m, peer, api):
+    session = "traffic-check-" + m["Node"]
+    # Intersect the member role with a read-only policy even if it permits writes.
+    policy = {"Version": "1", "Statement": [{"Effect": "Allow", "Action": READS, "Resource": "*"}]}
+    grant = api(source, "AssumeRole", RoleArn=m["MemberRoleArn"], RoleSessionName=session,
+                DurationSeconds=900, Policy=json.dumps(policy, separators=(",", ":")))
+    key = verified_session(grant, m, session, api)
     vpc = api(key, "DescribeVpcAttribute", RegionId=REGION, VpcId=m["VpcId"])
     require(vpc["VpcId"] == m["VpcId"] and vpc["RegionId"] == REGION and vpc["Status"] == "Available",
             "VPC 不匹配或未就绪")
@@ -233,8 +251,9 @@ def read_member(source, m, peer, api):
     return len(routes), len(pairs)
 
 
-def main():
+def load_config():
     logging.disable(logging.CRITICAL)
+    os.environ.pop("DEBUG", None)
     warnings.simplefilter("error", getpass.GetPassWarning)
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
     os.umask(0o077)
@@ -243,9 +262,14 @@ def main():
     meta = STATE.lstat()
     require(stat.S_ISDIR(meta.st_mode) and meta.st_uid == os.getuid() and stat.S_IMODE(meta.st_mode) == 0o700,
             "专用目录权限异常")
-    require(sys.argv[1:] in (["--setup"], ["--check"]), "请选择 --setup 或 --check")
     cfg = json.loads(private_file(STATE / "members.json"))
     validate(cfg)
+    return cfg
+
+
+def main():
+    require(sys.argv[1:] in (["--setup"], ["--check"]), "请选择 --setup 或 --check")
+    cfg = load_config()
     setup = sys.argv[1:] == ["--setup"] and not os.path.lexists(SEALED)
     if setup:
         require(sys.stdin.isatty() and sys.stderr.isatty(), "需要本人交互终端")

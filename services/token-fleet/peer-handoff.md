@@ -70,4 +70,14 @@ python3 -IB peer_card.py "$INVENTORY" 120 Accept "$PRIVATE/traffic-120.html" --o
 
 `DescribeRouteEntryList` 有时省略 `TotalCount`。按 `NextToken` 读完结果后对实际条目计数；若返回了总数，必须与条目数相符。缺少总数和条目列表、重复令牌、重复条目、路由表或目标地址不符时，不能认定「没有路由」。对等连接也要核对两个 VPC 端点。
 
+## 杭州 115 → 120 创建预检
+
+在核对两张完整路由表、确认没有其他路径冲突后，由维护代理从 `72602-minipc` 执行：
+
+```bash
+/home/aaron/.local/venvs/alidns/bin/python -IB /home/aaron/Ops/ops-private/services/token-fleet/peer_dryrun.py --dry-run
+```
+
+该命令先复用两端只读检查。若已存在目标主机路由或匹配的对等连接，停止并核实原有资源。仅对 115 再申请一次限于发起操作的短会话，核对其临时身份。发送前核对实际 HTTPS 表单中唯一的 `DryRun=true`，没有真实创建模式。只有阿里云明确返回 `DryRunOperation` 才算通过，不能据此认定接收端、路由或业务流量已就绪。遇到身份不匹配或不确定的结果，先核实状态，不重复提交。
+
 参考：[RAM 跨账号授权](https://help.aliyun.com/zh/ram/use-cases/use-a-ram-role-to-grant-permissions-across-alibaba-cloud-accounts) · [VPC 对等连接与网段重叠](https://help.aliyun.com/zh/vpc/vpc-peer-to-peer-connection) · [对等连接 RAM 权限](https://help.aliyun.com/zh/vpc/developer-reference/api-vpcpeer-2022-01-01-ram)

@@ -2,11 +2,14 @@
 import json
 from pathlib import Path
 import sys
+from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
+from urllib.parse import urlencode
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import peer_check as check
+import peer_dryrun as dry
 
 
 def member(node, account, mode):
@@ -132,6 +135,45 @@ class PeerCheckTests(unittest.TestCase):
         self.assertEqual(check.error_category(failure), "认证失败")
         failure.code = "Forbidden.RAM"
         self.assertEqual(check.error_category(failure), "权限不足")
+
+    def test_retry_only_transient_identity_read(self):
+        api = Mock(side_effect=[check.Stop("GetCallerIdentity：请求超时"), self.caller])
+        self.assertIs(check.identify({}, api), self.caller)
+        self.assertEqual(api.call_count, 2)
+        denied = Mock(side_effect=check.Stop("GetCallerIdentity：权限不足"))
+        with self.assertRaises(check.Stop):
+            check.identify({}, denied)
+        denied.assert_called_once_with({}, "GetCallerIdentity")
+
+    def test_dry_run_refuses_changed_destination_ambiguous_flags_and_query_overrides(self):
+        form = dry.form_for(self.cfg["members"])
+        req = SimpleNamespace(method="POST", protocol="HTTPS", pathname="/", query={},
+                              headers={"host": dry.HOST, "x-acs-action": dry.ACTION,
+                                       "x-acs-version": dry.VERSION,
+                                       "content-type": "application/x-www-form-urlencoded"})
+        req.body = urlencode(form)
+        dry.verify_form(req, {}, form)
+        for body in (urlencode({**form, "DryRun": "false"}), urlencode({**form, "AcceptingRegionId": "other"}),
+                     urlencode({k: v for k, v in form.items() if k != "DryRun"}),
+                     urlencode(form) + "&DryRun=true", urlencode({**form, "AcceptingVpcId": "wrong"})):
+            req.body = body
+            with self.assertRaises(check.Stop):
+                dry.verify_form(req, {}, form)
+        req.body = urlencode(form)
+        req.query = {"DryRun": "false"}
+        with self.assertRaises(check.Stop):
+            dry.verify_form(req, {}, form)
+
+    def test_failed_dry_run_identity_never_reaches_transport(self):
+        source = {"IdentityType": "RAMUser", "Arn": self.cfg["operator"], "AccountId": "3333333333333333"}
+        grant = {"AssumedRoleUser": {"Arn": self.first["MemberRoleArn"] + "/traffic-dryrun-115",
+                                     "AssumedRoleId": "444444444444444444:traffic-dryrun-115"},
+                 "Credentials": {"AccessKeyId": "fixture", "AccessKeySecret": "fixture", "SecurityToken": "fixture"}}
+        api = Mock(side_effect=[source, grant, self.caller])
+        submit = Mock()
+        with patch.object(check, "read_member", return_value=(0, 0)), self.assertRaises(check.Stop):
+            dry.preflight(self.cfg, {}, api, submit)
+        submit.assert_not_called()
 
     def test_next_token_without_total_and_invalid_responses(self):
         params = {"RouteTableId": self.first["TableId"], "DestinationCidrBlock": "172.19.0.120/32"}
