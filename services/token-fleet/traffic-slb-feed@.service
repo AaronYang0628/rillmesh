@@ -1,0 +1,31 @@
+[Unit]
+Description=Send bounded numeric relay state to Token front %i
+After=network-online.target
+StartLimitIntervalSec=0
+ConditionPathExists=/etc/traffic-slb/policy.json
+
+[Service]
+Type=exec
+User=aaron
+Environment=HOME=/home/aaron
+ExecStart=/usr/bin/python3 -IB /home/aaron/Ops/ops-private/services/token-fleet/slb_link.py %i
+Restart=on-failure
+RestartSec=10s
+TimeoutStopSec=8s
+PrivateTmp=yes
+PrivateDevices=yes
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=read-only
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+CapabilityBoundingSet=
+LimitCORE=0
+TasksMax=12
+MemoryMax=80M
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

@@ -209,6 +209,20 @@ root-owned, `/run/traffic-slb/` private to the receiver with group read for
 the scheduler, and use `-state /run/traffic-slb/state.json`. The receiver
 rejects replay, stale data and partial membership; writes are atomic.
 
+The staged `traffic-slb-feed@.service` runs on minipc as the operator, using
+`slb_link.py`, `/etc/traffic-slb/policy.json` and a dedicated 0600 key at
+`~/.local/state/traffic-slb/feed-<id>`. Only 115 and 120 are eligible. For
+each approved front provision the `traffic-feed` receiver and `traffic-slb`
+reader separately, `d /run/traffic-slb 2750 traffic-feed traffic-slb -` via
+tmpfiles, and a root-owned forced command in authorized_keys with `restrict`.
+Install `slb_stream.py` under `/opt/traffic-slb/` and the compiled Linux
+`traffic-slb` there. The service template loads the independent front and
+peer keys from `/etc/traffic-slb` using systemd credentials. Never reuse the
+edge-origin trust chain or an operator SSH identity. Verify the exact host
+alias independently for every new slot before expanding the sender allowlist.
+Start the sender before the scheduler. Check the local `/ready` response
+and make sure all expected `slb_ready` labels are 1 before any SNI change.
+
 Before exposing any new ingress, verify exact /32 security-group grants for
 private TCP 23445, both host routes and the per-host mTLS identities. Test
 removing the feed, process loss, recovery, and local bypass on `:23444/ready`.

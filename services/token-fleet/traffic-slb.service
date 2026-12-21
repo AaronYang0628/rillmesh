@@ -1,0 +1,40 @@
+[Unit]
+Description=Token private request scheduler (separate from the direct listener)
+After=network-online.target
+Wants=network-online.target
+ConditionPathExists=/etc/traffic-slb/routes.json
+StartLimitIntervalSec=0
+
+[Service]
+Type=exec
+User=traffic-slb
+Group=traffic-slb
+LoadCredential=front.pem:/etc/traffic-slb/front.pem
+LoadCredential=front.key:/etc/traffic-slb/front.key
+LoadCredential=mesh-ca.pem:/etc/traffic-slb/mesh-ca.pem
+LoadCredential=worker.pem:/etc/traffic-slb/worker.pem
+LoadCredential=worker.key:/etc/traffic-slb/worker.key
+ExecStartPre=/opt/traffic-slb/traffic-slb -check -routes /etc/traffic-slb/routes.json -state /run/traffic-slb/state.json -mesh-ca %d/mesh-ca.pem -mesh-cert %d/worker.pem -mesh-key %d/worker.key
+ExecStart=/opt/traffic-slb/traffic-slb -routes /etc/traffic-slb/routes.json -state /run/traffic-slb/state.json -cert %d/front.pem -key %d/front.key -mesh-ca %d/mesh-ca.pem -mesh-cert %d/worker.pem -mesh-key %d/worker.key
+Restart=on-failure
+RestartSec=10s
+TimeoutStopSec=620s
+Environment=GOMAXPROCS=2 GOMEMLIMIT=160MiB
+MemoryMax=256M
+TasksMax=48
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+PrivateDevices=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+NoNewPrivileges=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+LimitCORE=0
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target
