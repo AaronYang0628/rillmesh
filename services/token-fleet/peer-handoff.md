@@ -54,4 +54,16 @@ python3 -IB peer_card.py "$INVENTORY" 120 Accept "$PRIVATE/traffic-120.html" --o
 
 角色互信与程序登录是两件事。先在 47 所属账号为专用身份配置经授权的认证方式，再通过 72602 运维环境验证两端只读访问、现有对等连接、实际路由表和冲突。两端 VPC 都是 `172.16.0.0/12`，不要把整个 `/12` 指到对端。两个交换机网段分别是 `172.19.224.0/20`、`172.29.160.0/20`；先核对各自其他交换机和系统路由，再预检只到对端主机的目标路由。若需要调整安全组，由各账号持有人单独处理。创建连接、接受、配置路由和切换生产是独立步骤，模板均不执行。
 
+## 47 端认证和只读核验
+
+`GrantResult = TrafficPeerAssumeRoles` 仅是中心栈的输出。实际验证在 `72602-minipc` 上由 `aaron` 运行，使用 `peer_check.py` 和现有官方 Tea OpenAPI SDK。运行目录 `~/.local/state/traffic-vpc-ops/` 权限 `0700`，其中 `check` 为已审核脚本的 `0700` 安装副本。`members.json` 权限 `0600`，`operator` 固定为专用用户 ARN，`members` 按节点 ID 索引两端已核对的回执，并分别加上实测的 `privateIp`。真实回执与凭据均不入库。
+
+首次由本人在交互终端输入 **47 的 `traffic-vpc-ops`** 专用程序凭据，不要把密钥放入命令、聊天或日志。脚本先核对 `GetCallerIdentity`，匹配后才用 `systemd-creds --user` 在本机加密保存为 `operator.cred`（`0600`）。已有凭据不会被覆盖；不使用 DNS、其他 RAM 用户或成员账号的密钥。
+
+```bash
+~/.local/state/traffic-vpc-ops/check --setup
+```
+
+后续执行 `~/.local/state/traffic-vpc-ops/check --check`。每端使用独立的 15 分钟只读 STS 会话，核对角色、VPC、交换机、所绑路由表、安全组、对端主机路由和匹配的对等连接数量。该结果不证明写权限或网络可达性。转入变更前另查完整路由表、现有连接状态与规则，执行预检。撤销专用本机访问时先在 47 禁用相应专用 AccessKey，再清理本机 `operator.cred`；不要修改共享凭据。
+
 参考：[RAM 跨账号授权](https://help.aliyun.com/zh/ram/use-cases/use-a-ram-role-to-grant-permissions-across-alibaba-cloud-accounts) · [VPC 对等连接与网段重叠](https://help.aliyun.com/zh/vpc/vpc-peer-to-peer-connection) · [对等连接 RAM 权限](https://help.aliyun.com/zh/vpc/developer-reference/api-vpcpeer-2022-01-01-ram)

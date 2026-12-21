@@ -1,0 +1,82 @@
+"""No live credentials, cloud SDK calls, writes to the operational home or network."""
+import json
+from pathlib import Path
+import sys
+import unittest
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import peer_check as check
+
+
+def member(node, account, mode):
+    return dict(Node=node, MemberRoleArn=f"acs:ram::{account}:role/traffic-vpc-peer", AccessMode=mode,
+                VpcId=f"vpc-example{node}", SwitchId=f"vsw-example{node}", TableId=f"vtb-example{node}",
+                GroupId=f"sg-example{node}", privateIp=f"172.19.0.{node}")
+
+
+class PeerCheckTests(unittest.TestCase):
+    def setUp(self):
+        self.first = member("115", "1111111111111111", "Request")
+        self.second = member("120", "2222222222222222", "Accept")
+        self.cfg = {"operator": "acs:ram::3333333333333333:user/traffic-vpc-ops",
+                    "members": {"115": self.first, "120": self.second}}
+        self.calls = []
+
+    def api(self, key, action, **args):
+        self.calls.append(action)
+        m = self.first
+        target = "acs:ram::1111111111111111:assumed-role/traffic-vpc-peer/traffic-check-115"
+        if action == "AssumeRole":
+            self.assertEqual(args["RoleArn"], m["MemberRoleArn"])
+            self.assertEqual(args["DurationSeconds"], 900)
+            policy = json.loads(args["Policy"])
+            self.assertEqual(len(policy["Statement"]), 1)
+            for name in policy["Statement"][0]["Action"]:
+                self.assertRegex(name, r"^(ecs|vpc):(Describe|List)[a-zA-Z]+$")
+            return {"AssumedRoleUser": {"Arn": target}, "Credentials":
+                    {"AccessKeyId": "fixture", "AccessKeySecret": "fixture", "SecurityToken": "short-lived"}}
+        self.assertEqual(key.get("security_token"), "short-lived")
+        if action == "GetCallerIdentity":
+            return {"Arn": target}
+        self.assertEqual(args["RegionId"], "cn-hangzhou")
+        if action == "DescribeVpcAttribute":
+            return {**args, "Status": "Available"}
+        if action == "DescribeVSwitchAttributes":
+            return {**args, "VpcId": m["VpcId"], "CidrBlock": "172.19.0.0/24",
+                    "RouteTable": {"RouteTableId": "vtb-example115"}}
+        if action == "DescribeSecurityGroupAttribute":
+            return {**args, "VpcId": m["VpcId"]}
+        if action == "DescribeRouteEntryList":
+            self.assertEqual(args["DestinationCidrBlock"], "172.19.0.120/32")
+            return {"TotalCount": 0}
+        if action == "ListVpcPeerConnections":
+            self.assertEqual(args["VpcId"], [m["VpcId"], self.second["VpcId"]])
+            return {"TotalCount": 1}
+        self.fail("unexpected cloud operation")
+
+    def test_only_pinned_operator_and_distinct_members(self):
+        check.validate(self.cfg)
+        with self.assertRaises(check.Stop):
+            check.authenticate({}, self.cfg, lambda *_: {
+                "IdentityType": "RAMUser", "Arn": "acs:ram::3333333333333333:user/other"})
+        for change in ({"MemberRoleArn": self.second["MemberRoleArn"]}, {"AccessMode": "Accept"},
+                       {"MemberRoleArn": "acs:ram::1111111111111111:role/*"}, {"TableId": self.second["TableId"]}):
+            with self.assertRaises(check.Stop):
+                check.validate({**self.cfg, "members": {"115": {**self.first, **change}, "120": self.second}})
+
+    def test_session_restricted_and_bound_to_specific_resources(self):
+        self.assertEqual(check.read_member({}, self.first, self.second, self.api), (0, 1))
+        self.assertEqual(set(self.calls), set(check.API))
+
+    def test_mismatch_stops_before_further_queries(self):
+        with self.assertRaises(check.Stop):
+            check.read_member({}, {**self.first, "TableId": "vtb-wrongtable"}, self.second, self.api)
+        self.assertEqual(self.calls[-1], "DescribeVSwitchAttributes")
+
+    def test_bad_seal_is_never_persisted(self):
+        with patch.object(check, "crypt", side_effect=[b"sealed", b"wrong"]), \
+                patch.object(check.tempfile, "NamedTemporaryFile") as tmp:
+            with self.assertRaises(check.Stop):
+                check.save({"test": "fixture"})
+            tmp.assert_not_called()
