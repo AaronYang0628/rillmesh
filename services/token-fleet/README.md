@@ -106,10 +106,12 @@ The account owning 47 is the designated management account, not a transit
 router. See the [cross-account handoff](peer-handoff.md) for the proposed
 per-account roles. A designation or template is not evidence of a live grant.
 
-115 and 120 are in the same region but distinct VPCs and vSwitches. During
-management cutover both directed private HTTPS checks timed out before TLS.
-The four existing SSH returns to minipc are not direct peer links. Verify
-nonconflicting routes, both security groups and a separately authenticated
+115 and 120 are in the same region but distinct VPCs and vSwitches. The
+Hangzhou peer is active with one host route in each direction. Both private IP
+paths passed directed TLS 1.3, independent certificate and `/health` checks.
+Use the [peer verification and rollback procedure](peer-handoff.md) to
+reconfirm live state. The four existing SSH returns to minipc are not direct
+peer links. Verify both security groups and a separately authenticated
 private channel to each actual worker before putting L7 on a public path.
 Do not target public SNI listeners or expose the loopback edge or metrics
 port. Verify the bypass first, then canary the lower-traffic front and

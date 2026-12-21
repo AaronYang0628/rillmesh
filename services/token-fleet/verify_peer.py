@@ -3,6 +3,7 @@
 from concurrent.futures import ThreadPoolExecutor
 import hashlib
 from pathlib import Path
+import re
 import socket
 import ssl
 import subprocess
@@ -28,6 +29,9 @@ try:
                 sys.exit('private address mismatch')
             if hashlib.sha256(tls.getpeercert(binary_form=True)).hexdigest() != pin:
                 sys.exit('wrong gateway certificate')
+            # A Connection: close response may release the SSL socket before
+            # its body is read, so capture the negotiated version now.
+            version = tls.version()
             conn = http.client.HTTPSConnection(host, timeout=8)
             conn.sock = tls
             conn.request('GET', '/health', headers={'Connection':'close','Accept':'application/json'})
@@ -35,7 +39,7 @@ try:
                 if response.status != 200 or json.loads(response.read(4096)).get('status') != 'ok':
                     sys.exit('unhealthy response')
                 print('TCP %.2f ms, %s verified, exact leaf, /health HTTP 200' %
-                      ((connected-start)*1000, tls.version()))
+                      ((connected-start)*1000, version))
 except Exception as exc:
     sys.exit(type(exc).__name__)
 """
@@ -70,8 +74,12 @@ def main():
                 reason = "SSH or private HTTPS failed"
             print(f"{a} -> {b}: {reason}")
             return False
-        print(f"{a} -> {b}: {res.stdout.strip()}")
-        return "exact leaf, /health HTTP 200" in res.stdout
+        result = res.stdout.strip()
+        if not re.fullmatch(r"TCP \d+\.\d{2} ms, TLSv1\.[23] verified, exact leaf, /health HTTP 200", result):
+            print(f"{a} -> {b}: unexpected verification result")
+            return False
+        print(f"{a} -> {b}: {result}")
+        return True
 
     with ThreadPoolExecutor(2) as pool:
         passed = list(pool.map(verify, [("115", "120"), ("120", "115")]))
