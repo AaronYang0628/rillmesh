@@ -36,6 +36,23 @@ class Expand(unittest.TestCase):
             with patch.dict(self.cfg["members"]["e04"], {key: wrong}), self.assertRaises(pc.check.Stop):
                 expand.select(self.cfg, ("115", "e04"))
 
+    def test_local_role_and_additional_request_are_independent(self):
+        self.cfg["members"]["47"] = dict(Node="47", privateIp="172.31.239.47", AccessMode="Both",
+            MemberRoleArn="acs:ram::1111111111111111:role/traffic-vpc-peer", VpcId="vpc-111111111111",
+            SwitchId="vsw-111111111111", GroupId="sg-111111111111", TableId="vtb-111111111111")
+        for sides in expand.REMAINING:
+            if "47" in sides:
+                expand.select(self.cfg, sides)
+            else:
+                with self.assertRaises(pc.check.Stop):
+                    expand.select(self.cfg, sides)
+        self.cfg["extraRequest"] = ["120", "e04"]
+        for sides in expand.REMAINING:
+            self.assertEqual(tuple(expand.select(self.cfg, sides)), sides)
+        self.cfg["members"]["47"]["MemberRoleArn"] = "acs:ram::9999999999999999:role/traffic-vpc-peer"
+        with self.assertRaises(pc.check.Stop):
+            expand.select(self.cfg, ("47", "120"))
+
     def test_distinct_pairs(self):
         journals = []
         for target in ("e04", "e05"):
