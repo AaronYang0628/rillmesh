@@ -83,7 +83,7 @@ address, type, line, weighting, TTL, status and all existing records. A controll
 release by itself must not publish or change any entry.
 
 For removal of an expansion slot, verify alternative capacity and stop any
-peer dispatch first. Use 排空草稿, review and separately authorize DNS pause.
+peer dispatch first. Use 预览暂停方案, review and separately authorize DNS pause.
 Save a copy of `/run/uptime-traffic/status.json` after verified pause. Keep
 serving; wait at least 600 s and drain cached connections, long streams and
 both gates. Run from this directory:
