@@ -1,0 +1,15 @@
+[Unit]
+Description=Claim one approved Traffic node task at a time
+Requires=token-fleet-members.socket
+After=token-fleet-members.socket
+ConditionHost=72602-minipc
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -IB /opt/token-secondary-control/onboard.py
+TimeoutStartSec=1250s
+UMask=0077
+PrivateTmp=yes
+LimitCORE=0
+TasksMax=64
+MemoryMax=256M

@@ -110,6 +110,50 @@ record removal; install the proposal only after verifying the remaining
 record set. Follow the coordinated cutover below, then decommission only the
 slot's units, certificate, keys and routes. The three original IDs are pinned.
 
+### Traffic onboarding jobs
+
+`members.py` remains isolated (AF_UNIX only). An admin may submit only
+`preflight`, `deploy` or `verify` for an existing pending ID and both current
+revisions. A ten-minute preflight binds the exact reviewed bundle; deployment
+rechecks it before use. `token-fleet-onboard.timer` activates the local
+oneshot every ten seconds. Only UID 0 may claim and acknowledge tasks at
+`POST /work` on the existing socket. `onboard.py` runs `commission.py` as
+the local operator. No SSH settings, paths, credentials or installer arguments
+are accepted from the browser. The worker does not depend on any agent process.
+
+Build `token-gateway` and `token-direct` (the latter from `./cmd/ingress`)
+with `CGO_ENABLED=0 go build -mod=readonly -trimpath` for Linux amd64.
+Follow the reservation procedure above with `--binaries "$BUILD_DIR"` as
+well as `--reserved`. Verify the approved SSH alias and ED25519 fingerprint
+independently, including `ssh -TG -l token-eNN` and `sh minipc/check-alias`.
+Check the issuer quota, signed-off host and ingress addresses, `SHA256SUMS`,
+units and SSH restrictions. Install the reviewed bundle at a new
+`/etc/token-fleet-onboard/eNN` (root:aaron 0750, no symlinks or group writes;
+root-owned files 0644, executables 0755, subdirectories 0755, `fleet.json`
+0640 root:aaron). This host grant is independent of the public display alias.
+Never update a package with an outstanding job or grant SSH based solely on
+an IP typed into the dashboard.
+
+Install `members.py`, `onboard.py`, `commission.py` root:root 0644 beside
+the installed controller; install and verify `token-fleet-onboard.{timer,service}`,
+reload systemd, restart `token-fleet-members.service` and enable the timer.
+Check `/work` is forbidden to UID 65532 and that the previous reservations
+and aliases remain. Roll back the UI first; stop the timer when idle and keep
+the jobs-aware members reader while records include `jobs`.
+
+On `review` or an interrupted deployment inspect only that slot's local and
+remote units, link state and certificate order. Never resubmit an install
+or issue a second order for an uncertain result. Reconcile the interrupted
+step, then **verify only**. A claimed task left running after a crash remains
+locked; after confirming no process can still write, use the root-only
+`/work` completion with its stored token and plan, `review` for deploy,
+`environment` for preflight or `unverified` for verify. Keep those internal
+fields off the dashboard. Reversal before DNS registration: stop the new
+direct listener, edge, metrics, user links, origin/socket and cert timer only.
+Preserve its state and private identities for audit. Do not change shared SSH
+settings, other slots or any DNS records. Health is not business acceptance.
+Promote the null-record inventory only via the coordinated cutover below.
+
 ## Offline validation and coordinated cutover
 
 From this repository root:

@@ -8,6 +8,8 @@ import re
 import sys
 import tempfile
 import threading
+import time
+import uuid
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE if (HERE / "controller.py").exists() else HERE.parent / "token-secondary/control"))
@@ -18,6 +20,17 @@ SOCKET = "/run/token-secondary-control/members.sock"
 STATE = Path("/var/lib/token-fleet-members/reservations.json")
 SLOT = re.compile(r"e(?:0[4-9]|[1-9][0-9])")
 ALIAS = re.compile(r"[A-Za-z0-9\u3400-\u9fff][A-Za-z0-9\u3400-\u9fff _().·-]{0,15}")
+RESULTS = {
+    "preflight": {"unbound", "identity", "environment", "ready", "expired"},
+    "deploy": {"expired", "review", "unverified", "healthy"},
+    "verify": {"unverified", "healthy"},
+}
+ACTIVE = {"queued", "running"}
+LOCKED = ACTIVE | {"review", "unverified", "healthy"}
+
+
+def now():
+    return time.time_ns() // 1_000_000
 
 
 def valid_aliases(aliases):
@@ -44,11 +57,19 @@ class Reservations:
             return {"revision": 1, "next": 4, "pending": [], "aliases": {}}
         data = controller._read_json_file(self.path)
         data.setdefault("aliases", {})
-        if (set(data) != {"revision", "next", "pending", "aliases"} or type(data["revision"]) is not int
+        if (set(data) - {"jobs"} != {"revision", "next", "pending", "aliases"} or type(data["revision"]) is not int
                 or not valid_aliases(data["aliases"])
                 or not 1 <= data["revision"] < 2**53 or type(data["next"]) is not int
                 or not 4 <= data["next"] <= 100 or not isinstance(data["pending"], list)):
             raise ValueError("invalid reservation store")
+        for key, job in data.get("jobs", {}).items():
+            if (not SLOT.fullmatch(key) or job["action"] not in RESULTS
+                    or job["status"] not in RESULTS[job["action"]] | ACTIVE
+                    or not re.fullmatch("[a-f0-9]{32}", job["token"])
+                    or not re.fullmatch("[a-f0-9]{64}", job["fleet"])
+                    or not re.fullmatch("(?:[a-f0-9]{64})?", job["plan"])
+                    or type(job["at"]) is not int):
+                raise ValueError("invalid job")
         return data
 
     def combined(self, data):
@@ -82,6 +103,63 @@ class Reservations:
             finally:
                 tmp.unlink(missing_ok=True)
 
+    def submit(self, data, slot, action):
+        jobs = data.setdefault("jobs", {})
+        if (not any(n["id"] == slot for n in data["pending"])
+                or any(j["status"] in ACTIVE for j in jobs.values())):
+            return False
+        old = jobs.get(slot, {})
+        status = old.get("status")
+        if action == "preflight":
+            if status in LOCKED:
+                return False
+            plan = ""
+        else:
+            plan = old.get("plan")
+            if not plan or old["fleet"] != self.inventory.revision:
+                return False
+            if action == "deploy" and (status != "ready" or not 0 <= now() - old["at"] < 600000):
+                return False
+            if action == "verify" and status not in ("healthy", "unverified", "review"):
+                return False
+        jobs[slot] = dict(action=action, status="queued", token=uuid.uuid4().hex,
+                          at=now(), fleet=self.inventory.revision, plan=plan)
+        return True
+
+    def work(self, change):
+        """Root-only handoff. Persist the claim before any external side effect."""
+        with self.lock:
+            data = self.load()
+            self.combined(data)
+            active = [(k, j) for k, j in data.get("jobs", {}).items() if j["status"] in ACTIVE]
+            if not active:
+                return (200, {}) if change == {"claim": True} else (409, {})
+            key, job = active[0]
+            row, = [n for n in data["pending"] if n["id"] == key]
+            if len(active) != 1 or key in {n.id for n in self.inventory.nodes}:
+                return 409, {}
+            result = {}
+            if change == {"claim": True}:
+                if job["status"] != "queued":
+                    return 200, {}
+                if job["fleet"] != self.inventory.revision or not 0 <= now() - job["at"] <= 90000:
+                    job["status"] = "unverified" if job["action"] == "verify" else "expired"
+                else:
+                    job["status"] = "running"
+                    result = {**row, **job}
+            else:
+                if (set(change) != {"token", "status", "plan"} or job["status"] != "running"
+                        or job["token"] != change["token"] or change["status"] not in RESULTS[job["action"]]
+                        or not re.fullmatch("(?:[a-f0-9]{64})?", change["plan"])
+                        or (change["status"] == "ready" and not change["plan"])
+                        or (job["action"] != "preflight" and job["plan"] != change["plan"])):
+                    return 409, {}
+                job.update(change)
+            job["at"] = now()
+            data["revision"] += 1
+            self.save(data)
+            return 200, result
+
     def response(self, change=None):
         with self.lock:
             data = self.load()
@@ -91,6 +169,12 @@ class Reservations:
             # A later decommission must never resurrect a retired reservation.
             next_slot = max([data["next"], *(int(k[1:]) + 1 for k in installed if SLOT.fullmatch(k))])
             pending = [n for n in data["pending"] if n["id"] not in installed]
+            jobs = data.get("jobs", {})
+            for key in list(jobs):
+                if key in installed:
+                    if jobs[key]["status"] in ACTIVE:
+                        raise ValueError("migration during onboarding")
+                    del jobs[key]
             ids = {n.id for n in inventory.nodes}
             aliases = {k: v for k, v in data["aliases"].items() if k in ids}
             if pending != data["pending"] or next_slot != data["next"] or aliases != data["aliases"]:
@@ -111,11 +195,17 @@ class Reservations:
                     data["next"] = slot + 1
                     data["pending"].append(dict(id=f"e{slot:02}", address=change["address"], mbps=change["mbps"]))
                 elif change.get("action") == "cancel" and keys == {"id"}:
+                    if jobs.get(change["id"], {}).get("status") in LOCKED:
+                        return 409, {}
+                    jobs.pop(change["id"], None)
                     before = len(data["pending"])
                     data["pending"] = [n for n in data["pending"] if n["id"] != change["id"]]
                     if before == len(data["pending"]):
                         return 409, {}
                     data["aliases"].pop(change["id"], None)
+                elif change.get("action") in RESULTS and keys == {"id"} and isinstance(change["id"], str):
+                    if not self.submit(data, change["id"], change["action"]):
+                        return 409, {}
                 elif change.get("action") == "rename" and keys == {"id", "alias"}:
                     key, name = change["id"], change["alias"]
                     if not isinstance(key, str) or key not in ids or not isinstance(name, str):
@@ -136,8 +226,14 @@ class Reservations:
                 self.save(data)
                 if self.load() != data:
                     raise RuntimeError("reservation readback")
+            public = {}
+            for key, j in data.get("jobs", {}).items():
+                status = j["status"]
+                if status == "ready" and (j["fleet"] != self.inventory.revision or not 0 <= now()-j["at"] < 600000):
+                    status = "expired"
+                public[key] = dict(action=j["action"], status=status, at=j["at"])
             return 200, {"fleet": self.inventory.revision, "revision": data["revision"],
-                         "pending": data["pending"], "aliases": data["aliases"]}
+                         "pending": data["pending"], "aliases": data["aliases"], "jobs": public}
 
 
 class Handler(controller.RequestHandler):
@@ -146,9 +242,10 @@ class Handler(controller.RequestHandler):
         return False
 
     def handle_members(self):
-        if self.peer_uid != 65532:
+        worker = self.path == "/work" and self.command == "POST"
+        if self.peer_uid != (0 if worker else 65532):
             return self._reply(403, {})
-        if self.path != "/members":
+        if not worker and self.path != "/members":
             return self._reply(404, {})
         change = None
         if self.command == "POST":
@@ -165,7 +262,8 @@ class Handler(controller.RequestHandler):
             except (ValueError, OSError, RecursionError):
                 return self._reply(400, {})
         try:
-            result = self.server.reservations.response(change)
+            fn = self.server.reservations.work if worker else self.server.reservations.response
+            result = fn(change)
         except Exception:
             result = 503, {}
         self._reply(*result)

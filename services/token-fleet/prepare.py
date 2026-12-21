@@ -8,6 +8,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import sys
 
 SERVICES = Path(__file__).resolve().parents[1]
@@ -203,6 +204,7 @@ def main():
     choice = parser.add_mutually_exclusive_group()
     choice.add_argument("--mbps", type=int)
     choice.add_argument("--reserved", action="store_true", help="verify a Traffic reservation via the host socket")
+    parser.add_argument("--binaries", type=Path, help="include reviewed token-gateway and token-direct for onboarding")
     parser.add_argument("output", type=Path)
     args = parser.parse_args()
     current = load(args.inventory)
@@ -219,6 +221,22 @@ def main():
     else:
         inventory = stage(current, args.slot, args.address, 3 if args.mbps is None else args.mbps)
     render(inventory, args.slot, args.alias, args.hostname, args.fingerprint, args.ingress, args.output)
+    if args.binaries:
+        if not args.reserved:
+            parser.error("onboarding bundles require a live reservation")
+        for name in ("token-gateway", "token-direct"):
+            src = args.binaries / name
+            if src.is_symlink() or not src.is_file() or not os.access(src, os.X_OK):
+                parser.error("expected executable gateway and direct listener")
+            shutil.copyfile(src, args.output / name)
+            (args.output / name).chmod(0o755)
+        plan = dict(id=args.slot, address=args.address, alias=args.alias, hostname=args.hostname,
+                    fingerprint=args.fingerprint, ingress=args.ingress, fleet=current.revision,
+                    mbps=inventory.nodes[-1].mbps)
+        (args.output / "target.json").write_text(json.dumps(plan, sort_keys=True) + "\n")
+        with (args.output / "SHA256SUMS").open("a") as f:
+            for name in ("token-gateway", "token-direct", "target.json"):
+                f.write(f"{hashlib.sha256((args.output / name).read_bytes()).hexdigest()}  {name}\n")
     print(f"{args.slot}: prepared, DNS excluded; inventory {inventory.revision[:12]}")
 
 
