@@ -243,9 +243,9 @@ The account owning 47 is the designated management account, not a transit
 router. See the [cross-account handoff](peer-handoff.md) for the proposed
 per-account roles. A designation or template is not evidence of a live grant.
 
-115 and 120 are in the same region but distinct VPCs and vSwitches. The
-Hangzhou peer is active with one host route in each direction. Both private IP
-paths passed directed TLS 1.3, independent certificate and `/health` checks.
+115 has three non-transitive Hangzhou peers: 120, e04 and e05. Each has one
+host route per direction. All six private paths passed directed TLS 1.3,
+independent certificate and `/health` checks.
 Use the [peer verification and rollback procedure](peer-handoff.md) to
 reconfirm live state. The four existing SSH returns to minipc are not direct
 peer links. Verify both security groups and a separately authenticated
@@ -254,6 +254,13 @@ Do not target public SNI listeners or expose the loopback edge or metrics
 port. Verify the bypass first, then canary the lower-traffic front and
 observe real traffic before switching the second. The [47 compressor](primary-mode.md)
 is separate from mesh membership; 47 remains outside the live peer policy.
+
+The four isolated fronts use private TCP 23445 and an individual feed per
+front. 115 maps only to itself, 120, e04 and e05; each of the latter three
+maps to itself and 115. The public gateways continue to serve directly.
+Only uncredentialed directed checks passed: health, login UI, Helper, and
+expected API and WebSocket authentication rejection. This does not certify
+authenticated streaming, public failover or model requests.
 
 `slb.py` reads local numeric fixtures and renders two inputs for the separate
 `scripts/token-gateway/cmd/traffic-slb` binary in the docs repository. No
@@ -283,7 +290,7 @@ only that member. Do not send raw measurements, policy inputs, log files,
 inventory record IDs or credentials to a front. The local L7 counters, original gateway
 rejections and application 5xx counts have different meanings.
 
-`slb_stream.py send --policy "$POLICY"` emits bounded numeric JSON every five
+`slb_stream.py send --policy "$POLICY" --front "$SLOT"` emits bounded numeric JSON every five
 seconds. It requires the operator on minipc, current pinned inventory and
 matching provider snapshot. It cannot add an uncommissioned slot, increase
 a policy weight or revive a paused DNS entry. Inventory drift stops the
@@ -295,9 +302,10 @@ root-owned, `/run/traffic-slb/` private to the receiver with group read for
 the scheduler, and use `-state /run/traffic-slb/state.json`. The receiver
 rejects replay, stale data and partial membership; writes are atomic.
 
-The staged `traffic-slb-feed@.service` runs on minipc as the operator, using
+`traffic-slb-feed@.service` runs on minipc as the operator, using
 `slb_link.py`, `/etc/traffic-slb/policy.json` and a dedicated 0600 key at
-`~/.local/state/traffic-slb/feed-<id>`. Only 115 and 120 are eligible. For
+`~/.local/state/traffic-slb/feed-<id>`. The sender pins the five current SSH
+destinations; a sender allowlist entry alone is not an active link. For
 each approved front provision the `traffic-feed` receiver and `traffic-slb`
 reader separately, `d /run/traffic-slb 2750 traffic-feed traffic-slb -` via
 tmpfiles, and a root-owned forced command in authorized_keys with `restrict`.
@@ -319,3 +327,32 @@ The loopback acceptance script does not activate mesh routing: build
 `scripts/token-gateway`, then run `python3 -IB verify_slb.py "$TMP/slb.test"`
 here. It temporarily forwards three pinned SSH paths on minipc and only
 dispatches `GET /health`. This is not proof of direct ECS-to-ECS connectivity.
+
+### Direct staging and restoration
+
+`slb_stage.py` only provisions the isolated path. `setup` is once per fleet,
+not per addition. The private CA stays under `/etc/traffic-slb/issuer` on
+minipc. Each worker generates its own key and supplies a CSR. The separate
+90-day loopback front certificate is self-signed; use the local `front.pem`
+as explicit trust for directed validation only. Never attach this test
+certificate to public SNI. Check independent worker leaf and CA validity,
+renewal, application acceptance and safe listener handoff before cutover.
+
+For each confirmed direct neighbor run `paths 115:120 120:115`, then
+`preflight 115 120`. Run `install "$BINARY" "$APPROVED_SHA256" 115 120`
+and the reverse, then `start 115 120` and `inspect 115 120`. Check each
+peer on 23445 (private IP only), 23443 and 23444 (loopback), `/ready` and
+every expected per-peer `slb_ready`. `extend 115 e04` or `extend 115 e05`
+requires a previously staged reciprocal route. Only one hop is permitted:
+115 being connected to two nodes does not let them forward to each other.
+The sender projects only the pinned direct neighbor subset from the full
+numeric policy. A node with no verified neighbor has no active scheduler.
+
+Stop the corresponding `traffic-slb-feed@<id>` and isolated `traffic-slb`
+to back out staging. Never remove the origin, public router, or TLS gateway.
+Verify a stale sample yields readiness 503 and an independent edge 200;
+resume the sender and check all peers recover. Any isolated fixture that
+temporarily replaces `/run/traffic-slb/state.json` must preserve its
+`traffic-feed:traffic-slb` ownership and 0640 mode. A fresh SSH receiver
+must read the previous generation to prevent replay. Recheck live origin
+metrics, key restrictions and SSH identity after each change.
