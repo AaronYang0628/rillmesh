@@ -15,6 +15,26 @@ conversion has been tested. `mbps` is the provisioned rate, `plannedMbps` is
 the lower planning ceiling. Do not count the temporary 10 Mbps on 47 as
 permanent capacity. Account for unrelated Web traffic and the shared origin.
 
+### Reserve, prepare and retire a slot
+
+Traffic → 管理节点 → 登记新节点 reserves a public IPv4 and Mbps; the assigned
+`eNN` is not a DNS record, SSH target or monitor. Only the signed-in operator
+can list, add or cancel reservations. The local-only socket checks UID 65532,
+both revisions and the ten-node ceiling. It keeps its own private
+`/var/lib/token-fleet-members/reservations.json` (including retired slot high
+water mark); retain it on rollback. No keys, cloud or SSH access are needed.
+
+Install `members.py` as root-owned 0644 beside the matching `controller.py`,
+`fleet.py` and `fleet.json` in `/opt/token-secondary-control/`. Install
+`token-fleet-members.{socket,service}` in `/etc/systemd/system/`, verify both,
+daemon-reload and enable `--now token-fleet-members.socket`. Verify GET
+`/members` as UID 65532 through `/run/token-secondary-control/members.sock`;
+other UIDs must receive 403. Restart the service after every installed fleet
+change and read it back: matching reservations are consumed permanently;
+conflicting slots or addresses fail closed. To roll back, restore the previous
+Traffic ConfigMap, restart its Deployment and disable the socket and stop
+the service. Keep the state directory.
+
 On a trusted inventory copy, use `prepare.py` from this directory to generate
 a **new** credential-free directory. Inputs come from a separately registered
 SSH alias and verified inventory. It neither connects to SSH nor installs files.
@@ -22,10 +42,13 @@ SSH alias and verified inventory. It neither connects to SSH nor installs files.
 ```sh
 python3 -IB prepare.py --slot e04 --address "$EDGE_IPV4" --alias "$EDGE_ALIAS" \
   --hostname "$EDGE_HOSTNAME" --fingerprint "$EDGE_ED25519_SHA256" \
-  --ingress "$INGRESS_CLUSTER_IP" --mbps 3 "$NEW_DIRECTORY"
+  --ingress "$INGRESS_CLUSTER_IP" --reserved "$NEW_DIRECTORY"
 ```
 
-`--inventory` can refer to a previous generated `fleet.json`. Reject reused
+`--reserved` is a local read on 72602-minipc as the operator. Supply the
+independently verified address, not a value copied from the reservation.
+For a completely offline rehearsal use `--mbps 3` instead. `--inventory`
+can refer to a previous generated `fleet.json`. Reject reused
 slots or addresses. Keep alias, host key, hostname, slot and address paired;
 never reassign an old slot to another machine. Inspect `SHA256SUMS` and verify
 it from inside the generated directory. The proposed registry is **private**,
@@ -58,6 +81,25 @@ procedure and the corresponding independently scoped authority. Only bind a
 new record ID to its staged node after checking the exact provider identity,
 address, type, line, weighting, TTL, status and all existing records. A controller
 release by itself must not publish or change any entry.
+
+For removal of an expansion slot, verify alternative capacity and stop any
+peer dispatch first. Use 排空草稿, review and separately authorize DNS pause.
+Save a copy of `/run/uptime-traffic/status.json` after verified pause. Keep
+serving; wait at least 600 s and drain cached connections, long streams and
+both gates. Run from this directory:
+
+```sh
+python3 -IB retire.py --slot e04 --address "$EDGE_IPV4" \
+  --paused "$SAVED_STATUS" "$NEW_DIRECTORY/next-fleet.json"
+```
+
+The proposal requires two matching-revision paused observations at least a TTL
+apart and fresh, quiet per-slot metrics. It cannot prove continuous pause or
+that every client has expired its cache. Confirm DNS and connection state
+independently. Keep the writer locked during separately authorized cloud
+record removal; install the proposal only after verifying the remaining
+record set. Follow the coordinated cutover below, then decommission only the
+slot's units, certificate, keys and routes. The three original IDs are pinned.
 
 ## Offline validation and coordinated cutover
 

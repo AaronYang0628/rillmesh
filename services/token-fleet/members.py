@@ -1,0 +1,154 @@
+#!/usr/bin/env python3
+"""Reserve monitor-only gateway slots. No network client, SSH, keys or DNS writes."""
+from dataclasses import asdict
+import json
+import os
+from pathlib import Path
+import re
+import sys
+import tempfile
+import threading
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE if (HERE / "controller.py").exists() else HERE.parent / "token-secondary/control"))
+import controller
+from fleet import FLEET, Fleet, unique
+
+SOCKET = "/run/token-secondary-control/members.sock"
+STATE = Path("/var/lib/token-fleet-members/reservations.json")
+SLOT = re.compile(r"e(?:0[4-9]|[1-9][0-9])")
+
+
+class Reservations:
+    def __init__(self, path=STATE, inventory=FLEET):
+        self.path = path
+        self.inventory = inventory
+        self.lock = threading.Lock()
+
+    def load(self):
+        if not os.path.lexists(self.path):
+            return {"revision": 1, "next": 4, "pending": []}
+        data = controller._read_json_file(self.path)
+        if (set(data) != {"revision", "next", "pending"} or type(data["revision"]) is not int
+                or not 1 <= data["revision"] < 2**53 or type(data["next"]) is not int
+                or not 4 <= data["next"] <= 100 or not isinstance(data["pending"], list)):
+            raise ValueError("invalid reservation store")
+        return data
+
+    def combined(self, data):
+        # A separately installed, pinned entry supersedes a reservation
+        # only when both its slot and address match.
+        rows = [asdict(n) for n in self.inventory.nodes]
+        installed = {n.id: n.address for n in self.inventory.nodes}
+        seen = set()
+        for entry in data["pending"]:
+            if (set(entry) != {"id", "address", "mbps"} or not SLOT.fullmatch(entry["id"])
+                    or entry["id"] in seen or int(entry["id"][1:]) >= data["next"]):
+                raise ValueError("invalid slot")
+            seen.add(entry["id"])
+            if installed.get(entry["id"]) != entry["address"]:
+                rows.append({**entry, "plannedMbps": entry["mbps"], "mode": "relay", "recordId": None})
+        return Fleet(rows)
+
+    def save(self, data):
+        with tempfile.NamedTemporaryFile(mode="w", dir=self.path.parent, delete=False) as f:
+            tmp = Path(f.name)
+            try:
+                json.dump(data, f, separators=(",", ":"))
+                f.flush()
+                os.fsync(f.fileno())
+                os.replace(tmp, self.path)
+                d = os.open(self.path.parent, os.O_DIRECTORY)
+                try:
+                    os.fsync(d)
+                finally:
+                    os.close(d)
+            finally:
+                tmp.unlink(missing_ok=True)
+
+    def response(self, change=None):
+        with self.lock:
+            data = self.load()
+            inventory = self.combined(data)
+            installed = {n.id for n in self.inventory.nodes}
+            # Persist the high-water mark even for slots installed out of band.
+            # A later decommission must never resurrect a retired reservation.
+            next_slot = max([data["next"], *(int(k[1:]) + 1 for k in installed if SLOT.fullmatch(k))])
+            pending = [n for n in data["pending"] if n["id"] not in installed]
+            if pending != data["pending"] or next_slot != data["next"]:
+                data.update(next=next_slot, pending=pending, revision=data["revision"] + 1)
+                self.save(data)
+            if change is not None:
+                if not isinstance(change, dict) or type(change.get("revision")) is not int:
+                    return 400, {}
+                if change.get("fleet") != self.inventory.revision or change["revision"] != data["revision"]:
+                    return 409, {}
+                keys = set(change) - {"fleet", "revision", "action"}
+                if change.get("action") == "add" and keys == {"address", "mbps"}:
+                    if len(inventory.nodes) >= 10:
+                        return 409, {}
+                    slot = data["next"]
+                    if slot > 99:
+                        return 409, {}
+                    data["next"] = slot + 1
+                    data["pending"].append(dict(id=f"e{slot:02}", address=change["address"], mbps=change["mbps"]))
+                elif change.get("action") == "cancel" and keys == {"id"}:
+                    before = len(data["pending"])
+                    data["pending"] = [n for n in data["pending"] if n["id"] != change["id"]]
+                    if before == len(data["pending"]):
+                        return 409, {}
+                else:
+                    return 400, {}
+                try:
+                    self.combined(data)
+                except (TypeError, ValueError):
+                    return 400, {}
+                data["revision"] += 1
+                self.save(data)
+                if self.load() != data:
+                    raise RuntimeError("reservation readback")
+            return 200, {"fleet": self.inventory.revision, "revision": data["revision"],
+                         "pending": data["pending"]}
+
+
+class Handler(controller.RequestHandler):
+    def handle_expect_100(self):
+        self._reply(417, {})
+        return False
+
+    def handle_members(self):
+        if self.peer_uid != 65532:
+            return self._reply(403, {})
+        if self.path != "/members":
+            return self._reply(404, {})
+        change = None
+        if self.command == "POST":
+            lengths = self.headers.get_all("Content-Length", [])
+            if (self.headers.get_all("Transfer-Encoding") or len(lengths) != 1
+                    or not re.fullmatch("[1-9][0-9]{0,2}", lengths[0])
+                    or self.headers.get_all("Content-Type") != ["application/json"]):
+                return self._reply(400, {})
+            try:
+                raw = self.rfile.read(int(lengths[0]))
+                change = json.loads(raw, object_pairs_hook=unique)
+                if not isinstance(change, dict) or len(raw) != int(lengths[0]):
+                    return self._reply(400, {})
+            except (ValueError, OSError, RecursionError):
+                return self._reply(400, {})
+        try:
+            result = self.server.reservations.response(change)
+        except Exception:
+            result = 503, {}
+        self._reply(*result)
+
+    do_GET = do_POST = handle_members
+
+
+if __name__ == "__main__":
+    sock = controller.activated_socket_from_systemd()
+    if sock.getsockname() != SOCKET:
+        sys.exit("unexpected listener")
+    with controller.ActivatedUnixHTTPServer(sock) as server:
+        server.RequestHandlerClass = Handler
+        server.reservations = Reservations()
+        server.serve_forever()

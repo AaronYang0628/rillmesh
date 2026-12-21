@@ -1,0 +1,27 @@
+[Unit]
+Description=Traffic pending node registrations (local only)
+Requires=token-fleet-members.socket
+After=token-fleet-members.socket
+
+[Service]
+Type=exec
+ExecStart=/usr/bin/python3 -IB /opt/token-secondary-control/members.py
+DynamicUser=yes
+StateDirectory=token-fleet-members
+StateDirectoryMode=0700
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateNetwork=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX
+RestrictSUIDSGID=yes
+CapabilityBoundingSet=
+LimitCORE=0
+TasksMax=24
+MemoryMax=80M

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Prepare a new, dedicated gateway offline. Never connects or modifies the input inventory."""
+"""Prepare a dedicated gateway. Optional local reservation read; no remote changes."""
 import argparse
 from dataclasses import asdict
 import hashlib
@@ -20,7 +20,17 @@ def stage(inventory, slot, address, mbps=3):
         raise ValueError("expected dedicated slot e04–e99")
     return Fleet([*(asdict(n) for n in inventory.nodes),
                   dict(id=slot, address=address, mode="relay", mbps=mbps,
-                       plannedMbps=mbps, recordId=None)])
+                        plannedMbps=mbps, recordId=None)])
+
+
+def reserved(inventory, slot, expected_address, registry):
+    """Use a pending record only after independent SSH address verification."""
+    if registry.get("fleet") != inventory.revision:
+        raise ValueError("inventory changed")
+    row, = [n for n in registry["pending"] if n["id"] == slot]
+    if row["address"] != expected_address:
+        raise ValueError("verified alias does not match reservation")
+    return stage(inventory, slot, expected_address, row["mbps"])
 
 
 def render(inventory, slot, alias, hostname, fingerprint, ingress, out):
@@ -163,10 +173,24 @@ def main():
     parser.add_argument("--inventory", type=Path, default=SERVICES / "token-secondary/control/fleet.json")
     for name in ("slot", "address", "alias", "hostname", "fingerprint", "ingress"):
         parser.add_argument("--" + name, required=True)
-    parser.add_argument("--mbps", type=int, default=3)
+    choice = parser.add_mutually_exclusive_group()
+    choice.add_argument("--mbps", type=int)
+    choice.add_argument("--reserved", action="store_true", help="verify a Traffic reservation via the host socket")
     parser.add_argument("output", type=Path)
     args = parser.parse_args()
-    inventory = stage(load(args.inventory), args.slot, args.address, args.mbps)
+    current = load(args.inventory)
+    if args.reserved:
+        import socket
+        import subprocess
+        if socket.gethostname() != "72602-minipc" or os.getuid() == 0:
+            parser.error("use a trusted operator session on 72602-minipc for --reserved")
+        raw = subprocess.check_output(["/usr/bin/sudo", "-n", "/usr/bin/setpriv", "--reuid=65532", "--regid=65532", "--clear-groups",
+                                       "--no-new-privs", "/usr/bin/curl", "-q", "--noproxy", "*", "-fsS",
+                                       "--unix-socket", "/run/token-secondary-control/members.sock",
+                                       "http://localhost/members"], timeout=5)
+        inventory = reserved(current, args.slot, args.address, json.loads(raw))
+    else:
+        inventory = stage(current, args.slot, args.address, 3 if args.mbps is None else args.mbps)
     render(inventory, args.slot, args.alias, args.hostname, args.fingerprint, args.ingress, args.output)
     print(f"{args.slot}: prepared, DNS excluded; inventory {inventory.revision[:12]}")
 
