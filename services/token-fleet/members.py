@@ -17,6 +17,20 @@ from fleet import FLEET, Fleet, unique
 SOCKET = "/run/token-secondary-control/members.sock"
 STATE = Path("/var/lib/token-fleet-members/reservations.json")
 SLOT = re.compile(r"e(?:0[4-9]|[1-9][0-9])")
+ALIAS = re.compile(r"[A-Za-z0-9\u3400-\u9fff][A-Za-z0-9\u3400-\u9fff _().·-]{0,15}")
+
+
+def valid_aliases(aliases):
+    if type(aliases) is not dict or len(aliases) > 10:
+        return False
+    seen = set()
+    for key, name in aliases.items():
+        if (not re.fullmatch(r"47|115|120|e(?:0[4-9]|[1-9][0-9])", key)
+                or not isinstance(name, str) or not ALIAS.fullmatch(name) or name != name.strip()
+                or name.lower() in seen or re.fullmatch(r"47|115|120|e[0-9]{2}|[0-9.]+\.[0-9.]+", name.lower())):
+            return False
+        seen.add(name.lower())
+    return True
 
 
 class Reservations:
@@ -27,9 +41,11 @@ class Reservations:
 
     def load(self):
         if not os.path.lexists(self.path):
-            return {"revision": 1, "next": 4, "pending": []}
+            return {"revision": 1, "next": 4, "pending": [], "aliases": {}}
         data = controller._read_json_file(self.path)
-        if (set(data) != {"revision", "next", "pending"} or type(data["revision"]) is not int
+        data.setdefault("aliases", {})
+        if (set(data) != {"revision", "next", "pending", "aliases"} or type(data["revision"]) is not int
+                or not valid_aliases(data["aliases"])
                 or not 1 <= data["revision"] < 2**53 or type(data["next"]) is not int
                 or not 4 <= data["next"] <= 100 or not isinstance(data["pending"], list)):
             raise ValueError("invalid reservation store")
@@ -75,8 +91,10 @@ class Reservations:
             # A later decommission must never resurrect a retired reservation.
             next_slot = max([data["next"], *(int(k[1:]) + 1 for k in installed if SLOT.fullmatch(k))])
             pending = [n for n in data["pending"] if n["id"] not in installed]
-            if pending != data["pending"] or next_slot != data["next"]:
-                data.update(next=next_slot, pending=pending, revision=data["revision"] + 1)
+            ids = {n.id for n in inventory.nodes}
+            aliases = {k: v for k, v in data["aliases"].items() if k in ids}
+            if pending != data["pending"] or next_slot != data["next"] or aliases != data["aliases"]:
+                data.update(next=next_slot, pending=pending, aliases=aliases, revision=data["revision"] + 1)
                 self.save(data)
             if change is not None:
                 if not isinstance(change, dict) or type(change.get("revision")) is not int:
@@ -97,6 +115,17 @@ class Reservations:
                     data["pending"] = [n for n in data["pending"] if n["id"] != change["id"]]
                     if before == len(data["pending"]):
                         return 409, {}
+                    data["aliases"].pop(change["id"], None)
+                elif change.get("action") == "rename" and keys == {"id", "alias"}:
+                    key, name = change["id"], change["alias"]
+                    if not isinstance(key, str) or key not in ids or not isinstance(name, str):
+                        return 400, {}
+                    if name:
+                        data["aliases"][key] = name
+                        if not valid_aliases(data["aliases"]):
+                            return 400, {}
+                    else:
+                        data["aliases"].pop(key, None)
                 else:
                     return 400, {}
                 try:
@@ -108,7 +137,7 @@ class Reservations:
                 if self.load() != data:
                     raise RuntimeError("reservation readback")
             return 200, {"fleet": self.inventory.revision, "revision": data["revision"],
-                         "pending": data["pending"]}
+                         "pending": data["pending"], "aliases": data["aliases"]}
 
 
 class Handler(controller.RequestHandler):

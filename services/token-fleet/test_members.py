@@ -65,6 +65,29 @@ class Members(unittest.TestCase):
             self.add(1)
         self.assertEqual(self.db.read_text(), '{"revision":1,"revision":2}')
 
+    def test_aliases_survive_promotion_and_cannot_change_node_identity(self):
+        self.db.write_text('{"revision":1,"next":4,"pending":[]}')
+        def rename(revision, key, name):
+            return self.send(revision, action="rename", id=key, alias=name)
+        for bad in ("115", "E04", "a\nb", "1.2.3.4", "x" * 17, " x", "<tag>", None):
+            self.assertEqual(rename(1, "47", bad)[0], 400)
+        self.assertEqual(rename(1, "e04", "备用")[0], 400)
+        self.assertEqual(rename(1, "47", "杭州 A")[0], 200)
+        self.assertEqual(rename(1, "120", "东区")[0], 409)
+        self.assertEqual(rename(2, "115", "杭州 a")[0], 400)
+        self.assertEqual(self.add(2)[0], 200)
+        data = rename(3, "e04", "新节点")[1]
+        self.assertEqual(data["fleet"], self.base.revision)
+        staged = reserved(self.base, "e04", "11.22.33.44", data)
+        self.assertEqual(staged.records, self.base.records)
+        self.assertEqual(Reservations(self.db, staged).response()[1]["aliases"],
+                         {"47": "杭州 A", "e04": "新节点"})
+        self.assertEqual(self.manager.response()[1]["aliases"], {"47": "杭州 A"})
+        self.assertEqual(rename(6, "47", "")[1]["aliases"], {})
+        self.add(7)
+        self.assertEqual(rename(8, "e05", "候选")[0], 200)
+        self.assertEqual(self.send(9, action="cancel", id="e05")[1]["aliases"], {})
+
     def test_retire_only_a_quiet_paused_expansion_slot(self):
         entry = dict(id="e04", address="11.22.33.44", mbps=3, plannedMbps=3,
                      mode="relay", recordId="991")

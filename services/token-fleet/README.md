@@ -24,6 +24,15 @@ both revisions and the ten-node ceiling. It keeps its own private
 `/var/lib/token-fleet-members/reservations.json` (including retired slot high
 water mark); retain it on rollback. No keys, cloud or SSH access are needed.
 
+`rename` stores a display-only alias under the stable ID in that same file.
+It checks the fleet and reservation revisions like add/cancel. Old files
+without `aliases` load as an empty mapping. Names survive promotion, disappear
+on cancellation or retirement, and do not alter `fleet.json`, SSH configuration
+or DNS. Viewer responses include only installed names; pending slots are
+operator-only. Roll out `members.py` before the UI. When reverting the UI,
+keep the compatible alias-aware service: the old service cannot read a state
+file containing `aliases`. Do not discard reservations to downgrade.
+
 Install `members.py` as root-owned 0644 beside the matching `controller.py`,
 `fleet.py` and `fleet.json` in `/opt/token-secondary-control/`. Install
 `token-fleet-members.{socket,service}` in `/etc/systemd/system/`, verify both,
