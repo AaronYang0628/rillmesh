@@ -119,6 +119,20 @@ class PeerCheckTests(unittest.TestCase):
                 check.save({"test": "fixture"})
             tmp.assert_not_called()
 
+    def test_wrapped_errors_are_classified_without_exposing_requests(self):
+        failure = Exception("sensitive request")
+        failure.inner_exception = TimeoutError("sensitive URL")
+        self.assertEqual(check.error_category(failure), "请求超时")
+        failure.inner_exception = ConnectionRefusedError("sensitive endpoint")
+        self.assertEqual(check.error_category(failure), "网络连接失败")
+        failure.inner_exception = Exception("sensitive response")
+        failure.inner_exception.status_code = 429
+        self.assertEqual(check.error_category(failure), "接口限流")
+        failure.code = "InvalidAccessKeyId.NotFound"
+        self.assertEqual(check.error_category(failure), "认证失败")
+        failure.code = "Forbidden.RAM"
+        self.assertEqual(check.error_category(failure), "权限不足")
+
     def test_next_token_without_total_and_invalid_responses(self):
         params = {"RouteTableId": self.first["TableId"], "DestinationCidrBlock": "172.19.0.120/32"}
         def fetch(pages):

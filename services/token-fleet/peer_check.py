@@ -92,6 +92,37 @@ def save(key):
             tmp.unlink(missing_ok=True)
 
 
+def error_category(exc):
+    """The SDK wraps transport errors; never format an exception or its request."""
+    for _ in range(5):
+        code = str(getattr(exc, "code", "")).lower()
+        status = getattr(exc, "status_code", None)
+        if code.startswith(("invalidaccesskey", "invalidsecuritytoken", "signaturedoesnotmatch")):
+            return "认证失败"
+        if code.startswith(("invalidtimestamp", "invalidsignaturedate", "requesttimetooskewed")):
+            return "签名时间异常"
+        if code.startswith(("forbidden", "accessdenied", "nopermission")) or status == 403:
+            return "权限不足"
+        if code.startswith("throttling") or status == 429:
+            return "接口限流"
+        if type(status) is int and 500 <= status < 600:
+            return "云端服务暂不可用"
+        kind = type(exc).__name__
+        if kind in ("SSLError", "SSLCertVerificationError"):
+            return "TLS 连接失败"
+        if isinstance(exc, socket.gaierror) or kind == "NameResolutionError":
+            return "域名解析失败"
+        if isinstance(exc, TimeoutError) or kind in ("ConnectTimeout", "ReadTimeout", "Timeout"):
+            return "请求超时"
+        inner = getattr(exc, "inner_exception", None) or getattr(exc, "reason", None)
+        if not isinstance(inner, BaseException):
+            if isinstance(exc, ConnectionError) or kind in ("ConnectionError", "ProxyError"):
+                return "网络连接失败"
+            break
+        exc = inner
+    return "接口未确认"
+
+
 def call(key, action, **params):
     from alibabacloud_tea_openapi.client import Client
     from alibabacloud_tea_openapi import utils_models as models
@@ -113,11 +144,7 @@ def call(key, action, **params):
     try:
         return Client(config).call_api(operation, request, RuntimeOptions(autoretry=False))["body"]
     except Exception as exc:
-        code = str(getattr(exc, "code", "")).lower()
-        category = ("权限不足" if code.startswith(("forbidden", "accessdenied", "nopermission")) else
-                    "认证失败" if code.startswith(("invalidaccesskey", "signaturedoesnotmatch", "invalidsecuritytoken"))
-                    else "接口未确认")
-        raise Stop(action + "：" + category) from None
+        raise Stop(action + "：" + error_category(exc)) from None
 
 
 def authenticate(source, cfg, api):
