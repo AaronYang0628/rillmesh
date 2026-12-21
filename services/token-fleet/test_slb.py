@@ -8,7 +8,7 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import slb
-from slb_stream import receive
+from slb_stream import narrow, receive
 
 
 class SLBProjection(unittest.TestCase):
@@ -87,3 +87,15 @@ class SLBProjection(unittest.TestCase):
             with self.assertRaises(ValueError):
                 push(bad)
             self.assertEqual(target.read_bytes(), raw)
+
+    def test_direct_peers_are_not_transitive(self):
+        state = self.result()
+        routes = dict(fleet=self.inventory.revision, local="120", members=["120","115"],
+                      network={"115": "10.8.1.1", "120": "10.8.2.1"})
+        state["nodes"]["e99"] = self.sample
+        subset = narrow(state, routes, "120")
+        self.assertEqual(list(subset["nodes"]), ["120","115"])
+        for change in ({"fleet":"0"*64}, {"local":"115"}, {"members":["115","115"]},
+                       {"network":{"115":"10.8.1.1"}}, {"members":["120","e88"]}):
+            with self.assertRaises(ValueError):
+                narrow(state, {**routes,**change}, "120")

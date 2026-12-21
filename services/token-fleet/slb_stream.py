@@ -63,7 +63,17 @@ def receive(stream, routes, destination, clock):
                     Path(tmp.name).unlink(missing_ok=True)
 
 
-def send(policy_path):
+def narrow(state, routes, front):
+    """Only send samples for the exact local set of verified direct peers."""
+    ids = routes["members"]
+    if (routes["fleet"] != state["fleet"] or routes["local"] != front or front not in ids
+            or not 2 <= len(ids) <= 10 or len(ids) != len(set(ids))
+            or not set(ids) <= state["nodes"].keys() or set(ids) != set(routes["network"])):
+        raise ValueError("unverified direct peer list")
+    return {"fleet": state["fleet"], "at": state["at"], "nodes": {k: state["nodes"][k] for k in ids}}
+
+
+def send(policy_path, front=None):
     if socket.gethostname() != "72602-minipc" or os.getuid() == 0:
         raise RuntimeError("wrong sender")
     sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -80,11 +90,15 @@ def send(policy_path):
                 not inventory.valid_weights(status["weights"]) or status["weights"] != status["shares"] or
                 status["enabled"] != {k: v > 0 for k, v in status["weights"].items()}):
             raise ValueError("verify fleet and DNS before resuming")
-        # Only commissioned peer links. 47 requires separate mesh acceptance.
-        state = slb.project(inventory, policy, folder, now)
+        state = slb.project(inventory, policy, folder, now, primary=front is not None and "47" in policy["weights"])
         for key, sample in state["nodes"].items():
             if not status["enabled"][key]:
                 sample["weight"] = 0
+        if front is not None:
+            if front not in inventory.ids:
+                raise ValueError("unknown front")
+            routes = slb.read(policy_path.parent / f"routes-{front}.json")
+            state = narrow(state, routes, front)
         print(json.dumps(state, separators=(",", ":"), allow_nan=False), flush=True)
         time.sleep(5)
 
@@ -93,10 +107,11 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="action", required=True)
     commands.add_parser("send").add_argument("--policy", required=True, type=Path)
+    commands.choices["send"].add_argument("--front", choices=("47","115","120","e04","e05"))
     commands.add_parser("receive")
     args = parser.parse_args()
     if args.action == "send":
-        send(args.policy)
+        send(args.policy, args.front)
     else:
         if os.getuid() == 0 or os.environ.get("SSH_ORIGINAL_COMMAND"):
             sys.exit("dedicated restricted receiver required")

@@ -17,7 +17,9 @@ require = check.require
 
 
 def request(members, state, name):
-    other = "120" if name == "115" else "115"
+    a, b = state.get("sides", pc.SIDES)
+    require(name in (a, b) and a != b, "未知路由端点")
+    other = b if name == a else a
     return {"RegionId": check.REGION, "RouteTableId": members[name]["TableId"],
             "DestinationCidrBlock": str(ipaddress.IPv4Address(members[other]["privateIp"])) + "/32",
             "NextHopId": state["peer"], "NextHopType": "VpcPeer",
@@ -97,9 +99,11 @@ def remove(key, spec, rid):
 def reconcile(keys, members, state, mode):
     require(state.get("activated") is True and re.fullmatch("pcc-[a-z0-9]+", state["peer"]),
             "没有已激活的本次连接回执")
-    specs = {n: request(members, state, n) for n in pc.SIDES}
+    sides = tuple(state.get("sides", pc.SIDES))
+    require(len(sides) == 2 and set(sides) == set(keys) == set(members), "清单与路由两端不符")
+    specs = {n: request(members, state, n) for n in sides}
     if mode == "rollback":
-        for n in reversed(pc.SIDES):
+        for n in reversed(sides):
             if n in state["routes"]:
                 remove(keys[n], specs[n], state["routes"][n])
                 del state["routes"][n]
@@ -107,7 +111,7 @@ def reconcile(keys, members, state, mode):
         return
     pc.confirm_pair(keys, members, state)
     missing = []
-    for n in pc.SIDES:
+    for n in sides:
         row = route(keys[n], specs[n], full=True)
         if not row:
             require(n not in state["routes"] and n not in state.get("attempted", []), "已提交过的路由缺失")
@@ -143,7 +147,7 @@ def reconcile(keys, members, state, mode):
             pc.persist(state)
             settled(keys[n], specs[n], rid)
             print(n, "对端 /32 路由已回读。", flush=True)
-        for n in pc.SIDES:
+        for n in sides:
             r = route(keys[n], specs[n], full=True)
             require(owned(r, specs[n], state["routes"][n]) and r["Status"] == "Available",
                     "最终路由回读不符")

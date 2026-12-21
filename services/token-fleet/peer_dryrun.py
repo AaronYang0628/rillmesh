@@ -21,12 +21,13 @@ KNOWN = {
 }
 
 
-def form_for(members):
-    a, b = members["115"], members["120"]
+def form_for(members, sides=("115", "120")):
+    a, b = (members[n] for n in sides)
+    name = "traffic-" + "-".join(sides)
     return {"RegionId": check.REGION, "AcceptingRegionId": check.REGION,
             "VpcId": a["VpcId"], "AcceptingVpcId": b["VpcId"],
             "AcceptingAliUid": b["MemberRoleArn"].split(":")[3],
-            "Name": "traffic-115-120", "ClientToken": "traffic-115-120-dryrun-v1", "DryRun": "true"}
+            "Name": name, "ClientToken": name + "-dryrun-v1", "DryRun": "true"}
 
 
 def verify_form(request, runtime, expected):

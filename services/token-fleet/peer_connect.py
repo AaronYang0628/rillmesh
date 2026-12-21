@@ -31,7 +31,8 @@ def persist(state):
             json.dump(state, out, separators=(",", ":"))
             out.flush()
             os.fsync(out.fileno())
-            os.replace(tmp, JOURNAL)
+            destination = journal_for(tuple(state["sides"])) if "sides" in state else JOURNAL
+            os.replace(tmp, destination)
             fd = os.open(check.STATE, os.O_DIRECTORY)
             try:
                 os.fsync(fd)
@@ -41,10 +42,17 @@ def persist(state):
             tmp.unlink(missing_ok=True)
 
 
-def scoped(source, m, phase):
+def journal_for(sides):
+    require(len(sides) == 2 and sides[0] != sides[1] and
+            all(re.fullmatch(r"47|115|120|e(?:0[4-9]|[1-9][0-9])", name) for name in sides),
+            "invalid pair")
+    return check.STATE / ("hangzhou-" + "-".join(sides) + ".json")
+
+
+def scoped(source, m, phase, initiator="115"):
     statements = [{"Effect": "Allow", "Action": check.READS, "Resource": "*"}]
     if phase == "connect":
-        action = dry.ACTION if m["Node"] == "115" else ACCEPT
+        action = dry.ACTION if m["Node"] == initiator else ACCEPT
         statements.append({"Effect": "Allow", "Action": ["vpc:" + action], "Resource": "*"})
     elif phase in ("routes", "rollback"):
         account = m["MemberRoleArn"].split(":")[3]
@@ -96,8 +104,8 @@ def token(state, label):
     return str(uuid.uuid5(uuid.UUID(state["operation"]), label))
 
 
-def find_pair(key, members):
-    a, b = (members[n] for n in SIDES)
+def find_pair(key, members, sides=SIDES):
+    a, b = (members[n] for n in sides)
     rows = check.query_rows(check.call, key, "ListVpcPeerConnections", ("VpcPeerConnects",), "InstanceId",
                             VpcId=[a["VpcId"], b["VpcId"]], MaxResults=100)
     require(len(rows) <= 1, "匹配到多条对等连接")
@@ -114,18 +122,19 @@ def find_pair(key, members):
 
 def confirm_pair(keys, members, state, *, accepting=False):
     """Bounded readback of an asynchronous operation, never repeat the write."""
+    sides = tuple(state.get("sides", SIDES))
     ready = {"Activated", "Accepting"} if accepting else {"Activated"}
     for delay in (0, 1, 2, 3, 5, 8, 10):
         if delay:
             time.sleep(delay)
-        pair = [find_pair(keys[n], members) for n in SIDES]
+        pair = [find_pair(keys[n], members, sides) for n in sides]
         for row in pair:
             if row is not None:
                 require(row["InstanceId"] == state["peer"] and
                         row["Status"] in ("Creating", "Accepting", "Updating", "Activated"),
                         "连接标识或状态不符合预期")
         if all(pair) and pair[0]["Status"] == pair[1]["Status"] and pair[0]["Status"] in ready:
-            require(pair[0].get("Name") == "traffic-115-120", "发起端连接名称不符")
+            require(pair[0].get("Name") == "traffic-" + "-".join(sides), "发起端连接名称不符")
             if pair[0]["Status"] == "Activated":
                 require(all(r.get("BizStatus") == "Normal" for r in pair), "对等连接商业状态未确认")
             return pair[0]["Status"]
@@ -133,32 +142,35 @@ def confirm_pair(keys, members, state, *, accepting=False):
 
 
 def connect(keys, members, state):
+    sides = tuple(state.get("sides", SIDES))
+    first, second = sides
+    require(set(keys) == set(members) == set(sides) and first != second, "成员与本次连接不符")
     if not state.get("peer"):
         require(not state.get("creating"), "先核对上一次发起请求")
-        require(all(find_pair(keys[n], members) is None for n in SIDES), "已有对等连接，不接管")
-        form = dry.form_for(members)
+        require(all(find_pair(keys[n], members, sides) is None for n in sides), "已有对等连接，不接管")
+        form = dry.form_for(members, sides)
         del form["DryRun"]
         form["ClientToken"] = token(state, "pre-create")
-        send(keys["115"], dry.ACTION, form, preview=True)
+        send(keys[first], dry.ACTION, form, preview=True)
         form["ClientToken"] = token(state, "create")
         state["creating"] = True
         persist(state)
-        result = send(keys["115"], dry.ACTION, form, preview=False)
+        result = send(keys[first], dry.ACTION, form, preview=False)
         require(re.fullmatch("pcc-[a-z0-9]+", result["InstanceId"]), "创建回执缺少连接标识")
         state["peer"] = result["InstanceId"]
         persist(state)
-        print("115 已收到创建回执。", flush=True)
+        print(first, "已收到创建回执。", flush=True)
     status = confirm_pair(keys, members, state, accepting=True)
     if status == "Accepting":
         require(not state.get("accepting"), "先核对上次接收结果")
         form = {"InstanceId": state["peer"], "ClientToken": token(state, "pre-accept")}
-        send(keys["120"], ACCEPT, form, preview=True)
+        send(keys[second], ACCEPT, form, preview=True)
         require(confirm_pair(keys, members, state, accepting=True) == "Accepting", "接收前连接状态变化")
         form["ClientToken"] = token(state, "accept")
         state["accepting"] = True
         persist(state)
-        send(keys["120"], ACCEPT, form, preview=False)
-        print("120 已收到接收回执。", flush=True)
+        send(keys[second], ACCEPT, form, preview=False)
+        print(second, "已收到接收回执。", flush=True)
     confirm_pair(keys, members, state)
     state["activated"] = True
     persist(state)
