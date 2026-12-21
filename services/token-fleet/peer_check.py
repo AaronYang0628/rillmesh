@@ -132,13 +132,23 @@ def read_member(source, m, peer, api):
     policy = {"Version": "1", "Statement": [{"Effect": "Allow", "Action": READS, "Resource": "*"}]}
     grant = api(source, "AssumeRole", RoleArn=m["MemberRoleArn"], RoleSessionName=session,
                 DurationSeconds=900, Policy=json.dumps(policy, separators=(",", ":")))
-    expected = m["MemberRoleArn"].replace(":role/", ":assumed-role/") + "/" + session
-    require(grant["AssumedRoleUser"]["Arn"] == expected, "角色回读不匹配")
+    # AssumeRole can return role/<name>/<session>, whereas GetCallerIdentity
+    # documents assumed-role/<name>/<session>. Pin the complete resource in
+    # either representation, and bind the second response to this grant.
+    role = m["MemberRoleArn"]
+    expected = {role + "/" + session, role.replace(":role/", ":assumed-role/") + "/" + session}
+    assumed = grant["AssumedRoleUser"]
+    principal = assumed.get("AssumedRoleId", "")
+    require(assumed.get("Arn") in expected and re.fullmatch(r"[0-9]+:" + re.escape(session), principal),
+            "角色回读不匹配")
     c = grant["Credentials"]
     key = dict(access_key_id=c["AccessKeyId"], access_key_secret=c["AccessKeySecret"],
                security_token=c["SecurityToken"])
     require(all(key.values()), "临时授权不完整")
-    require(api(key, "GetCallerIdentity")["Arn"] == expected, "临时身份不匹配")
+    who = api(key, "GetCallerIdentity")
+    require(who.get("IdentityType") == "AssumedRoleUser" and str(who.get("AccountId")) == role.split(":")[3]
+            and who.get("Arn") in expected and who.get("PrincipalId") == principal,
+            "临时身份不匹配")
     vpc = api(key, "DescribeVpcAttribute", RegionId=REGION, VpcId=m["VpcId"])
     require(vpc["VpcId"] == m["VpcId"] and vpc["RegionId"] == REGION and vpc["Status"] == "Available",
             "VPC 不匹配或未就绪")

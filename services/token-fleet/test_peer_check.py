@@ -22,11 +22,15 @@ class PeerCheckTests(unittest.TestCase):
         self.cfg = {"operator": "acs:ram::3333333333333333:user/traffic-vpc-ops",
                     "members": {"115": self.first, "120": self.second}}
         self.calls = []
+        self.grant = {"Arn": self.first["MemberRoleArn"] + "/traffic-check-115",
+                      "AssumedRoleId": "444444444444444444:traffic-check-115"}
+        self.caller = {"IdentityType": "AssumedRoleUser", "AccountId": "1111111111111111",
+                       "Arn": "acs:ram::1111111111111111:assumed-role/traffic-vpc-peer/traffic-check-115",
+                       "PrincipalId": self.grant["AssumedRoleId"], "RoleId": "444444444444444444"}
 
     def api(self, key, action, **args):
         self.calls.append(action)
         m = self.first
-        target = "acs:ram::1111111111111111:assumed-role/traffic-vpc-peer/traffic-check-115"
         if action == "AssumeRole":
             self.assertEqual(args["RoleArn"], m["MemberRoleArn"])
             self.assertEqual(args["DurationSeconds"], 900)
@@ -34,11 +38,11 @@ class PeerCheckTests(unittest.TestCase):
             self.assertEqual(len(policy["Statement"]), 1)
             for name in policy["Statement"][0]["Action"]:
                 self.assertRegex(name, r"^(ecs|vpc):(Describe|List)[a-zA-Z]+$")
-            return {"AssumedRoleUser": {"Arn": target}, "Credentials":
+            return {"AssumedRoleUser": self.grant, "Credentials":
                     {"AccessKeyId": "fixture", "AccessKeySecret": "fixture", "SecurityToken": "short-lived"}}
         self.assertEqual(key.get("security_token"), "short-lived")
         if action == "GetCallerIdentity":
-            return {"Arn": target}
+            return self.caller
         self.assertEqual(args["RegionId"], "cn-hangzhou")
         if action == "DescribeVpcAttribute":
             return {**args, "Status": "Available"}
@@ -68,6 +72,38 @@ class PeerCheckTests(unittest.TestCase):
     def test_session_restricted_and_bound_to_specific_resources(self):
         self.assertEqual(check.read_member({}, self.first, self.second, self.api), (0, 1))
         self.assertEqual(set(self.calls), set(check.API))
+
+    def test_session_arn_variants_still_require_the_same_grant_id(self):
+        self.caller["Arn"] = self.grant["Arn"]
+        self.assertEqual(check.read_member({}, self.first, self.second, self.api), (0, 1))
+        self.calls.clear()
+        self.grant["AssumedRoleId"] = "444444444444444444:traffic-check-120"
+        with self.assertRaises(check.Stop):
+            check.read_member({}, self.first, self.second, self.api)
+        self.assertEqual(self.calls, ["AssumeRole"])
+
+    def test_wrong_grant_stops_before_using_temporary_identity(self):
+        valid = self.grant.copy()
+        for arn in (self.first["MemberRoleArn"], self.second["MemberRoleArn"] + "/traffic-check-115",
+                    valid["Arn"].replace("traffic-vpc-peer", "other"), valid["Arn"] + "/suffix",
+                    valid["Arn"].replace("check-115", "check-120")):
+            self.calls.clear()
+            self.grant = {**valid, "Arn": arn}
+            with self.assertRaises(check.Stop):
+                check.read_member({}, self.first, self.second, self.api)
+            self.assertEqual(self.calls, ["AssumeRole"])
+
+    def test_wrong_caller_stops_before_network_queries(self):
+        valid = self.caller.copy()
+        for diff in ({"IdentityType": "RAMUser"}, {"AccountId": "2222222222222222"},
+                     {"Arn": valid["Arn"].replace("check-115", "check-120")},
+                     {"Arn": valid["Arn"].replace("traffic-vpc-peer", "other")},
+                     {"PrincipalId": "555555555555555555:traffic-check-115"}):
+            self.calls.clear()
+            self.caller = {**valid, **diff}
+            with self.assertRaises(check.Stop):
+                check.read_member({}, self.first, self.second, self.api)
+            self.assertEqual(self.calls, ["AssumeRole", "GetCallerIdentity"])
 
     def test_mismatch_stops_before_further_queries(self):
         with self.assertRaises(check.Stop):

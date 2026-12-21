@@ -66,4 +66,6 @@ python3 -IB peer_card.py "$INVENTORY" 120 Accept "$PRIVATE/traffic-120.html" --o
 
 后续执行 `~/.local/state/traffic-vpc-ops/check --check`。每端使用独立的 15 分钟只读 STS 会话，核对角色、VPC、交换机、所绑路由表、安全组、对端主机路由和匹配的对等连接数量。该结果不证明写权限或网络可达性。转入变更前另查完整路由表、现有连接状态与规则，执行预检。撤销专用本机访问时先在 47 禁用相应专用 AccessKey，再清理本机 `operator.cred`；不要修改共享凭据。
 
+若出现「47 专用身份已核实」后再报「角色回读不匹配」，不必重新创建密钥。先核对安装副本的版本和 STS 返回格式。[AssumeRole](https://help.aliyun.com/zh/ram/developer-reference/api-sts-2015-04-01-assumerole) 中的 `role/角色名/会话名` 与 `assumed-role/角色名/会话名` 是两种会话标识形式。核验时必须匹配完整账号、角色名和会话名，同时核对临时身份类型及两次返回的会话 ID。不能用只含角色名的静态 ARN 代替会话标识。
+
 参考：[RAM 跨账号授权](https://help.aliyun.com/zh/ram/use-cases/use-a-ram-role-to-grant-permissions-across-alibaba-cloud-accounts) · [VPC 对等连接与网段重叠](https://help.aliyun.com/zh/vpc/vpc-peer-to-peer-connection) · [对等连接 RAM 权限](https://help.aliyun.com/zh/vpc/developer-reference/api-vpcpeer-2022-01-01-ram)
