@@ -1,5 +1,6 @@
 [
   {"id":"47",  "address":"47.110.67.161",  "recordId":"2084532536059148288", "mode":"passthrough", "mbps":10, "plannedMbps":3},
   {"id":"115", "address":"115.29.224.174", "recordId":"2134504684118425600", "mode":"relay", "mbps":3, "plannedMbps":3},
-  {"id":"120", "address":"120.55.74.105",  "recordId":"2134660905840538624", "mode":"relay", "mbps":3, "plannedMbps":3}
+  {"id":"120", "address":"120.55.74.105",  "recordId":"2134660905840538624", "mode":"relay", "mbps":3, "plannedMbps":3},
+  {"id":"e04", "address":"101.37.21.9",    "recordId":null, "mode":"relay", "mbps":3, "plannedMbps":3}
 ]
