@@ -2,6 +2,19 @@
 
 47 **所属账号**统一管理授权。115 与 120 的网络要直接互通；47 主机不做中转，也不需要改压缩。对等连接不传递路由。
 
+## 简化办理（推荐）
+
+已有专用 RAM 用户时不用再创建。拿到运维方预填的 `traffic-节点名.html` 后，只将对应的一份交给该账号持有人。用浏览器打开，点「复制配置」和「打开阿里云」，本人登录后粘贴到 ROS 编辑器。选定授权范围、核对资源并确认后，回传「输出」中的 `NetworkReceipt` 即可。两端可分开办。模板不会执行对等连接或切流。
+
+运维方在私有目录用下面的命令生成，每台节点的清单项包含 `VpcId`、`SwitchId`、`InstanceId`、`GroupIds`（字符串数组）。仅使用已核对的资源 ID。生成器不访问网络；ROS 在成员账号内查询交换机实际绑定的路由表，若未固定唯一安全组则查询指定实例的第一个安全组，仅用于只读授权。授权范围同下表。不要将生成物、节点清单或真实 ARN 提交到仓库。
+
+```sh
+python3 -IB peer_card.py "$INVENTORY" 115 Request "$PRIVATE/traffic-115.html" --operator "$OPERATOR_ARN"
+python3 -IB peer_card.py "$INVENTORY" 120 Accept "$PRIVATE/traffic-120.html" --operator "$OPERATOR_ARN"
+```
+
+下方为没有预填页时的手工操作流程。使用预填页后直接跳到「回到 47 账号」。
+
 ## 出门前：47 账号持有人
 
 1. 当前运维环境使用的是 47 所属账号。在该账号的 [RAM 控制台](https://ram.console.aliyun.com/) 查找专用身份 `traffic-vpc-ops`。若已存在，核对用途，记录完整 ARN，跳过创建步骤。不要使用主账号、现有 DNS 写入身份或整个账号的 `:root`。

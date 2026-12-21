@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; form-action 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+  <title>@NODE@ · 阿里云网络协作</title>
+  <style>
+    * { box-sizing:border-box }
+    body { margin:0; padding:24px 14px; color:#183449; background:#f1f6f9; font:16px/1.65 system-ui,sans-serif }
+    main { margin:auto; max-width:630px; background:white; padding:clamp(18px,5vw,36px); border:1px solid #dce6e9; border-radius:18px }
+    h1 { margin:0; font-size:24px }
+    h2 { font-size:18px; margin:22px 0 6px }
+    p { margin:6px 0 12px }
+    b { color:#08675f }
+    code { overflow-wrap:anywhere }
+    section { padding:12px 16px; background:#edf7f5; border-radius:10px }
+    small { color:#456171 }
+    a,button { display:block; width:100%; padding:11px; margin-top:12px; border-radius:10px; font:inherit; text-decoration:none; cursor:pointer; text-align:center; background:#08675f; color:white; border:0 }
+    button { background:white; color:#065953; border:1px solid #08675f }
+    summary { cursor:pointer; color:#42596b }
+    textarea { width:100%; height:205px; font:13px/1.4 monospace }
+    details { margin-top:10px }
+  </style>
+</head>
+<body>
+<main>
+  <h1>杭州 · @NODE@ 服务器网络授权</h1>
+  <p>请由这台服务器的账号持有人操作。此页只复制配置，登录和授权都在阿里云官网完成。</p>
+  <section>
+    <strong>你将授权给</strong><br><code>@OPERATOR@</code>
+    <p>默认 <b>Inspect</b>：只允许查询指定网络、交换机、路由表、安全组及本账号的对等连接。</p>
+    <p>选择 <b>@MODE@</b>：还允许在本账号<b>@VERB@</b>对等连接（不限单个 VPC），以及增删这台服务器所在路由表内的自定义路由，可能影响共用该表的其他机器。</p>
+    <small>本次创建角色和权限策略，不直接改网络。没有授权修改安全组、管理服务器或账单。</small>
+  </section>
+  <h2>1 · 复制配置</h2>
+  <button id="copy">复制 @NODE@ 配置</button>
+  <details id="source">
+    <summary>查看或手动复制配置</summary>
+    <textarea readonly id="template" aria-label="阿里云 ROS 模板" spellcheck="false">@TEMPLATE@</textarea>
+  </details>
+  <h2>2 · 到阿里云确认</h2>
+  <a href="https://ros.console.aliyun.com/cn-hangzhou/stacks/create?templateType=text&amp;stackName=traffic-peer-@NODE@&amp;disableRollback=false&amp;step=0" target="_blank" rel="noopener noreferrer">打开阿里云 · 杭州</a>
+  <p>登录后选「选择已有模板 → 输入模板 → ROS」，粘贴配置，点「下一步」。如果要求填资源栈名称，用 <code>traffic-peer-@NODE@</code>。</p>
+  <p>只需选授权范围。若同意运维方代办连接及路由，选 <b>@MODE@</b>；仅查看保留 <b>Inspect</b>。核对预览后再点「创建」。</p>
+  <h2>3 · 把回执给运维方</h2>
+  <p>创建成功后，打开资源栈的「输出」，只复制 <b>NetworkReceipt</b> 这一行，私下发给运维方。不需要提供密码、验证码或密钥。</p>
+  <small>若提示资源已存在或查找失败，请停在当前页并告知错误提示。可通过更新此栈改回只读，或删除该专用栈撤销委派；已签发的临时会话需等待过期。</small>
+</main>
+<script>
+  const button = document.getElementById("copy");
+  button.onclick = async () => {
+    const field = document.getElementById("template");
+    try {
+      await navigator.clipboard.writeText(field.value);
+    } catch {
+      document.getElementById("source").open = true;
+      field.select();
+      try {
+        if (!document.execCommand("copy")) throw new Error();
+      } catch {
+        button.textContent = "请手动复制下面选中的配置";
+        return;
+      }
+    }
+    button.textContent = "已复制，请打开下方的阿里云官网";
+  };
+</script>
+</body>
+</html>
