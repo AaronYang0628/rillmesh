@@ -1,0 +1,26 @@
+[Unit]
+Description=Token primary compression and emergency passthrough
+Requires=token-primary-mode.socket
+After=token-primary-mode.socket network-online.target
+
+[Service]
+Type=exec
+User=aaron
+Group=aaron
+Environment=HOME=/home/aaron
+ExecStart=/usr/bin/python3 -IB /opt/token-secondary-control/primary_mode.py
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectHome=read-only
+ProtectSystem=strict
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictSUIDSGID=yes
+CapabilityBoundingSet=
+LimitCORE=0
+TasksMax=24
+MemoryMax=96M

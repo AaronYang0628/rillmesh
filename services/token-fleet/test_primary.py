@@ -1,0 +1,159 @@
+"""No production sockets, SSH, DNS, or credentials. Opt into loopback with HAPROXY."""
+import os
+from pathlib import Path
+import socket
+import socketserver
+import ssl
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import unittest
+from unittest.mock import Mock, patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import primary_edge as edge
+from prepare import load, render
+from primary_mode import Switch
+
+
+class Primary(unittest.TestCase):
+    def test_shared_primary_bundle_cannot_take_over_443_or_the_fleet(self):
+        with tempfile.TemporaryDirectory() as folder:
+            dest = Path(folder) / "bundle"
+            args = ("host-test", "SHA256:" + "A" * 43, "10.43.0.8", dest)
+            with self.assertRaises(ValueError):
+                render(load(), "p47", "ecs-wrq-99", *args, primary=True)
+            render(load(), "p47", "ecs-99", *args, primary=True)
+            self.assertFalse((dest / "fleet.json").exists())
+            self.assertFalse(any(dest.rglob("*direct.service")))
+            self.assertFalse(any(dest.rglob("*metrics.service")))
+            self.assertIn("-listen=127.0.0.1:19843", (dest / "edge/token-p47-edge.service").read_text())
+            self.assertIn("TOKEN_LIMIT_INSTANCE=p47", (dest / "minipc/token-p47-origin.service").read_text())
+            self.assertIn("limit-p47.sock", (dest / "minipc/token-p47-limit.socket").read_text())
+            self.assertNotIn("direct.service", (dest / "minipc/verify-ingress.py").read_text())
+            subprocess.run(["sha256sum", "--quiet", "-c", "SHA256SUMS"], cwd=dest, check=True)
+
+    def test_off_supersedes_stale_enable_even_without_dns_and_after_a_restart(self):
+        run = Mock(return_value={"mode": "passthrough", "ready": True})
+        gate = Switch(run)
+        ticket = gate.response()[1]["ticket"]
+        request = dict(mode="compressed", ticket=ticket)
+        self.assertEqual(Switch(run).response(request)[0], 409)
+        self.assertEqual(gate.response(dict(mode="passthrough", host="wrong"))[0], 400)
+        self.assertEqual(gate.response(dict(mode="passthrough"))[0], 200)
+        self.assertEqual(gate.response(request)[0], 409)
+        run.assert_called_with("off")
+        request["ticket"] = gate.response()[1]["ticket"]
+        run.return_value = {"mode": "compressed", "ready": False}
+        self.assertEqual(gate.response(request)[0], 200)
+        self.assertEqual(gate.response(request)[0], 409)
+        self.assertEqual(gate.response(dict(mode="passthrough"))[0], 503)
+
+    def test_off_does_not_require_acceptance_or_health(self):
+        with patch.object(edge, "status", side_effect=[("fallback", False), ("passthrough", False)]), \
+                patch.object(edge, "ready", side_effect=AssertionError), patch.object(edge, "cli") as cli:
+            self.assertEqual(edge.operate("off")["mode"], "passthrough")
+            cli.assert_called_once_with("disable server token47_compression/edge")
+        with patch.object(edge, "status", return_value=("passthrough", True)), \
+                patch.object(edge, "ready", return_value=False), patch.object(edge, "cli") as cli:
+            self.assertTrue(edge.operate("on")["locked"])
+            cli.assert_not_called()
+
+    @unittest.skipUnless(os.getenv("HAPROXY"), "use a disposable local HAProxy")
+    def test_real_sni_health_fallback_and_existing_stream(self):
+        with tempfile.TemporaryDirectory() as folder:
+            base = Path(folder)
+            ca = str(base / "cert.pem")
+            key = str(base / "key.pem")
+            subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
+                            "-subj", "/CN=fixture", "-addext", f"subjectAltName=DNS:{edge.HOST},DNS:other.invalid",
+                            "-keyout", key, "-out", ca], check=True, stderr=subprocess.DEVNULL)
+            tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            tls.load_cert_chain(ca, key)
+            client = ssl.create_default_context(cafile=ca)
+            class Site(socketserver.StreamRequestHandler):
+                def handle(self):
+                    try:
+                        with tls.wrap_socket(self.connection, server_side=True) as conn:
+                            conn.settimeout(6)
+                            while data := conn.recv(2048):
+                                if data.startswith(b"GET /health "):
+                                    code = b"200 OK" if self.server.up else b"503 Unavailable"
+                                    conn.sendall(b"HTTP/1.1 " + code + b"\r\nContent-Length: 0\r\n\r\n")
+                                    return
+                                conn.sendall(self.server.marker)
+                    except OSError:
+                        pass
+            def site(marker):
+                server = socketserver.ThreadingTCPServer(("127.0.0.1", 0), Site)
+                server.marker, server.up, server.daemon_threads = marker, True, True
+                threading.Thread(target=server.serve_forever, daemon=True).start()
+                self.addCleanup(server.server_close)
+                self.addCleanup(server.shutdown)
+                return server
+            old, new = site(b"old"), site(b"new")
+            with socket.socket() as sock:
+                sock.bind(("127.0.0.1", 0))
+                port = sock.getsockname()[1]
+            source = f"""global
+    nbthread 1
+defaults
+    mode tcp
+    timeout connect 1s
+    timeout client 10s
+    timeout server 10s
+frontend web_https
+    bind 127.0.0.1:{port}
+    tcp-request inspect-delay 2s
+    tcp-request content accept if {{ req.ssl_hello_type 1 }}
+    default_backend web_https_backend
+backend web_https_backend
+    server minipc_wg 127.0.0.1:{old.server_address[1]} check inter 100ms rise 1
+    server minipc_ssh 127.0.0.1:{old.server_address[1]} check inter 100ms rise 1 backup
+"""
+            config = edge.candidate(source).replace("/etc/ssl/certs/ca-certificates.crt", ca)
+            config = config.replace(":19843 ", f":{new.server_address[1]} ").replace("inter 2s", "inter 100ms")
+            path, master = base / "proxy.cfg", str(base / "master")
+            path.write_text(config)
+            def connect(host):
+                return client.wrap_socket(socket.create_connection(("127.0.0.1", port), timeout=3), server_hostname=host)
+            def probe(host=edge.HOST):
+                with connect(host) as conn:
+                    conn.sendall(b"probe")
+                    return conn.recv(3)
+            with patch.object(edge, "MASTER", master), patch.object(edge, "ready", return_value=True):
+                proc = subprocess.Popen([os.environ["HAPROXY"], "-W", "-db", "-S", master, "-f", str(path)],
+                                        stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+                try:
+                    for _ in range(100):
+                        try:
+                            if edge.status() == ("passthrough", True):
+                                break
+                        except (OSError, KeyError):
+                            pass
+                        time.sleep(0.02)
+                    self.assertEqual(edge.status(), ("passthrough", True))
+                    self.assertEqual(probe(), b"old")
+                    self.assertEqual(edge.operate("on")["mode"], "compressed")
+                    self.assertEqual(probe(), b"new")
+                    self.assertEqual(probe("other.invalid"), b"old")
+                    with connect(edge.HOST) as stream:
+                        new.up = False
+                        for _ in range(50):
+                            if edge.status()[0] == "fallback":
+                                break
+                            time.sleep(0.05)
+                        self.assertEqual(edge.status()[0], "fallback")
+                        self.assertEqual(probe(), b"old")
+                        self.assertEqual(edge.operate("off")["mode"], "passthrough")
+                        new.up = True
+                        stream.sendall(b"still open")
+                        self.assertEqual(stream.recv(3), b"new")
+                        self.assertEqual(probe(), b"old")
+                finally:
+                    proc.terminate()
+                    _, err = proc.communicate(timeout=5)
+                    if proc.returncode not in (0, -15, 143):
+                        print(err.decode()[:480], file=sys.stderr)

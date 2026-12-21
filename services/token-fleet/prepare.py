@@ -33,12 +33,16 @@ def reserved(inventory, slot, expected_address, registry):
     return stage(inventory, slot, expected_address, row["mbps"])
 
 
-def render(inventory, slot, alias, hostname, fingerprint, ingress, out):
+def render(inventory, slot, alias, hostname, fingerprint, ingress, out, *, primary=False):
     """A null recordId makes the node observable, never a DNS recipient."""
-    node = next((n for n in inventory.nodes if n.id == slot), None)
-    if not node or node.recordId is not None or not slot.startswith("e"):
+    node = next((n for n in inventory.nodes if n.id == ("47" if primary else slot)), None)
+    if primary:
+        if (slot != "p47" or alias != "ecs-99" or not node or node.mode != "passthrough"
+                or node.address != "47.110.67.161"):
+            raise ValueError("incorrect shared primary")
+    elif not node or node.recordId is not None or not slot.startswith("e"):
         raise ValueError("only a new, unregistered slot can be prepared")
-    if (not re.fullmatch(r"ecs-[a-z0-9][a-z0-9-]{0,30}-99", alias)
+    elif (not re.fullmatch(r"ecs-[a-z0-9][a-z0-9-]{0,30}-99", alias)
             or alias in {"ecs-lc-99", "ecs-wrq-99"}):
         raise ValueError("expected independent ECS alias")
     if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9.-]{0,62}", hostname) or hostname in {"72602-minipc", "localhost"}:
@@ -47,7 +51,7 @@ def render(inventory, slot, alias, hostname, fingerprint, ingress, out):
         raise ValueError("expected trusted ED25519 host fingerprint")
     if ipaddress.IPv4Address(ingress) not in ipaddress.ip_network("10.43.0.0/16"):
         raise ValueError("expected verified internal ingress")
-    base = 21000 + int(slot[1:]) * 10
+    base = 19860 if primary else 21000 + int(slot[1:]) * 10
     origin, metrics, backup = base + 1, base + 2, base + 5
     service = "token-" + slot
     files = {}
@@ -145,6 +149,10 @@ WantedBy=default.target
                    "metrics/token-wrq-metrics.service"],
     }.items():
         for name in names:
+            if primary and (name == "token-wrq-direct.service" or name.startswith("metrics/")):
+                # 47 already owns HAProxy and the primary whole-host collector.
+                # Never install a dedicated listener or replace its sampler.
+                continue
             src = helpers / name
             if src.is_symlink() or not src.resolve().is_relative_to(helpers):
                 raise ValueError("unexpected helper")
@@ -152,12 +160,19 @@ WantedBy=default.target
             if pattern.search(text) or "ecs-lc-99" in text or "token-test" in text:
                 raise ValueError("foreign identity in rendered helper")
             if name == "check-alias":
+                if primary:
+                    text = text.replace("ssh -TG ", "ssh -TG -oStrictHostKeyChecking=yes -oForwardAgent=no ")
+                    text = text.replace("awk '{print $2}')", "awk '{print $2}' | sort -u)")
                 text += f'\ncase "${{1:-}}" in ""|{origin}|{backup}) ;; *) exit 1 ;; esac\n'
+            if primary and name == "verify-ingress.py":
+                # Use only the public pinned edge for post-cutover verification.
+                text = text.replace(" token-p47-direct.service", "")
             if name.endswith("-metrics.service"):
                 text = text.replace("ExecStart=", f"ExecStartPre=/opt/{service}/candidate/check-alias\nExecStart=")
             emit(f"{side}/{name.replace('wrq', slot)}", text)
 
-    emit("fleet.json", json.dumps([asdict(n) for n in inventory.nodes], indent=2) + "\n")
+    if not primary:
+        emit("fleet.json", json.dumps([asdict(n) for n in inventory.nodes], indent=2) + "\n")
     emit("SHA256SUMS", "".join(f"{hashlib.sha256(v.encode()).hexdigest()}  {k}\n" for k, v in sorted(files.items())))
     out.mkdir(mode=0o700, exist_ok=False)
     for name, text in files.items():
