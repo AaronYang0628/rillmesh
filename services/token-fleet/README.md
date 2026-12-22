@@ -239,6 +239,9 @@ retains the current weights, including any paused records.
 
 ## Request-level balancing (isolated integration)
 
+Track the two pending account grants and production acceptance in the
+[five-node checklist](TODO.md). A completed mesh does not authorize cutover.
+
 The account owning 47 is the designated management account, not a transit
 router. See the [cross-account handoff](peer-handoff.md) for the proposed
 per-account roles. A designation or template is not evidence of a live grant.
