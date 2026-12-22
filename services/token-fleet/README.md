@@ -275,12 +275,12 @@ retains the current weights, including any paused records.
   is readable by UID 65532. Test the decision engine with
   `python3 -IB -m unittest discover -s . -p test_auto_dns.py`.
 
-## Request-level balancing (rxt public canary)
+## Request-level balancing (yh and rxt public canaries)
 
 Track grant cleanup and production acceptance in the
-[five-node checklist](TODO.md). The [e05 canary](e05-public/README.md)
-is the only publicly enabled L7 front. Its direct bypass is independent of
-DNS. Do not apply staging procedures to e05 or drain its feed as a rollback.
+[five-node checklist](TODO.md). The [e04 and e05 canaries](e05-public/README.md)
+are the two publicly enabled L7 fronts. Their direct bypasses are independent
+of DNS. Never run staging procedures or interrupt feeds on either serving front.
 
 The account owning 47 is the designated management account, not a transit
 router. See the [cross-account handoff](peer-handoff.md) for the proposed
@@ -300,8 +300,8 @@ is separate from mesh membership; 47 is also an eligible worker.
 
 The five schedulers use private TCP 23445 and an individual feed per
 front. Each front can select its own edge and all four direct neighbors.
-Every direction rejected clients without a certificate. 47, 115, 120 and
-e04 still use direct public ingress; all five workers can receive e05 requests.
+Every direction rejected clients without a certificate. 47, 115 and 120
+still use direct public ingress; all five workers can receive e04 and e05 requests.
 All directions passed health, login UI, Helper and anonymous API/WebSocket
 authentication checks. Before promotion, the operator verified
 authenticated Responses SSE locally and via 115, plus an authenticated
@@ -388,10 +388,10 @@ interactive terminal and a dedicated test user's key entered without echo.
 Never send it through chat, environment variables, files or command arguments.
 
 ```sh
-python3 -IB verify_request.py --front e04
-python3 -IB verify_request.py --front e04 --via 115
-python3 -IB verify_request.py --front e04 --ws
-python3 -IB verify_request.py --front e04 --via 115 --call --protocol responses --model "$APPROVED_MODEL" --pad
+python3 -IB verify_request.py --front 120
+python3 -IB verify_request.py --front 120 --via 115
+python3 -IB verify_request.py --front 120 --ws
+python3 -IB verify_request.py --front 120 --via 115 --call --protocol responses --model "$APPROVED_MODEL" --pad
 ```
 
 Run the last two only with an approved test account and spend limit. The

@@ -1,9 +1,29 @@
-# rxt public scheduler canary
+# Dedicated public scheduler canaries
 
-Only `token-e05-direct` handles public 80/443; the HTTP redirect stays on the
-same router. The initial rollout is limited to `ecs-rxt-99`. Do not change
-other entries or automate DNS. Confirm the pinned alias with the fleet helper
-from `72602-minipc`. Preserve both e05 return links and its direct edge.
+Only the dedicated direct unit handles public 80/443; the HTTP redirect stays
+on the same router. The e05 example below is scoped to `ecs-rxt-99`. For yh,
+use `ecs-yh-99` and replace `e05` with `e04` in unit, marker and directory names.
+Never install e05 files verbatim on e04. Generate the five target-specific
+files from `services/token-fleet/` using a new, private output directory:
+
+```sh
+python3 -IB expansion_public.py e04 "$NEW_DIRECTORY"
+bash -n "$NEW_DIRECTORY/traffic-slb-cert"
+```
+
+The e04 release is `f91800147c2db6a2f7cafd03749540f9eeb3465d75f43573520260008f7422d4`,
+with a Linux five-minute TCP unacknowledged/zero-window write bound, not an
+SSE idle deadline. Its prior router is `e722d6c80b03f28354f82780e5f849041e9b588087e1a24e0e623efa0aeff322`,
+backed up in `/etc/token-e04/pre-public-f91800147c2d/` on yh. The original
+rxt build and backup below remain independent.
+
+Before draining any live worker, withdraw only that worker in the request
+policy and check every scheduler's weight, readiness and inflight labels.
+DNS and L7 are separate. Restore the reviewed policy only after the worker
+has passed both private and public checks. A paused DNS record continues to
+mask its weight until verified DNS restoration. Do not change other entries
+or automate DNS. Confirm the pinned alias with the fleet helper from
+`72602-minipc`. Preserve both return links and the direct edge.
 
 * Before promotion create `/etc/traffic-slb/production-e05` on minipc under
   the exclusive verifier lock. Keep the marker for the whole production
