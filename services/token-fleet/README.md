@@ -277,19 +277,18 @@ retains the current weights, including any paused records.
 
 ## Request-level balancing (isolated integration)
 
-Track the two pending account grants and production acceptance in the
+Track grant cleanup and production acceptance in the
 [five-node checklist](TODO.md). A completed mesh does not authorize cutover.
 
 The account owning 47 is the designated management account, not a transit
 router. See the [cross-account handoff](peer-handoff.md) for the proposed
 per-account roles. A designation or template is not evidence of a live grant.
 
-47 and 115 peer directly with each other and each has three additional
-non-transitive Hangzhou peers: 120, e04 and e05. Each pair has one
-host route per direction. All fourteen private paths passed directed TLS 1.3,
+47, 115, 120, e04 and e05 have ten non-transitive Hangzhou peer connections.
+Each pair has one host route per direction. All twenty private paths passed directed TLS 1.3,
 independent certificate and `/health` checks.
 Use the [peer verification and rollback procedure](peer-handoff.md) to
-reconfirm live state. The four existing SSH returns to minipc are not direct
+reconfirm live state. SSH returns to minipc are not direct
 peer links. Verify both security groups and a separately authenticated
 private channel to each actual worker before putting L7 on a public path.
 Do not target public SNI listeners or expose the loopback edge or metrics
@@ -298,8 +297,8 @@ observe real traffic before switching the second. The [47 compressor](primary-mo
 is separate from mesh membership; 47 participates in private validation only.
 
 The five isolated fronts use private TCP 23445 and an individual feed per
-front. 47 and 115 can select all five; each of 120, e04 and e05 can select
-itself, 47 and 115. The public gateways continue to serve directly.
+front. Each front can select its own edge and all four direct neighbors.
+Every direction rejected clients without a certificate. The public gateways continue to serve directly.
 Only uncredentialed directed checks passed: health, login UI, Helper, and
 expected API and WebSocket authentication rejection. This does not certify
 authenticated streaming, public failover or model requests.
