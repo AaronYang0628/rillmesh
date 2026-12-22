@@ -25,6 +25,15 @@ FRAGMENT = """backend token47_compression
     timeout check 2s
     server edge 127.0.0.1:19843 disabled check check-ssl check-sni token.72602.space verify required verifyhost token.72602.space ca-file /etc/ssl/certs/ca-certificates.crt inter 2s fall 2 rise 2
 """
+DEFAULT_FRAGMENT = FRAGMENT.replace("19843 disabled check", "19843 check")
+
+
+def promote(config):
+    """Only promote a previously staged, reviewed Token backend."""
+    if (config.count(FRAGMENT) != 1 or config.count(RULE) != 1 or
+            "load-server-state-from-file" in config):
+        raise ValueError("unexpected primary configuration")
+    return config.replace(FRAGMENT, DEFAULT_FRAGMENT)
 
 
 def candidate(config):
@@ -79,7 +88,8 @@ def ready():
                 return False
         source = config.read_bytes()
         if (receipt.read_text().strip() != hashlib.sha256(source).hexdigest() or
-                RULE.encode() not in source or FRAGMENT.encode() not in source):
+                RULE.encode() not in source or not any(
+                    f.encode() in source for f in (FRAGMENT, DEFAULT_FRAGMENT))):
             return False
         client = http.client.HTTPSConnection(HOST, timeout=2)
         with socket.create_connection(("127.0.0.1", 19843), timeout=2) as raw:

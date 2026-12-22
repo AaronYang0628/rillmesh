@@ -1,10 +1,10 @@
-# 47 · Token 压缩开关
+# 47 · Token 默认压缩与自动透传
 
-2026-12-21 已部署并通过 Traffic 的同一控制 socket 开启。只对
+2026-12-22 已将压缩设为默认路径。只对
 `token.72602.space` 的新 TLS 连接选择压缩后端。47 的 DNS 身份和主站
 全站采集仍按 `passthrough` 记录，**实际开关以 HAProxy 运行态为准**。
-HAProxy reload / 重启后默认透传；确认配置、证书、配对限额和回程均正常，
-刷新 Traffic 状态后按需重新开启。不要依靠 DNS 比例判断是否已开启。
+HAProxy reload / 重启后继续使用健康的压缩后端；健康检查失败时自动透传，
+恢复后自动回到压缩。Traffic 只读状态，DNS 比例不能用于判断实际线路。
 
 * 47：`token-p47-edge.service`，`/usr/local/bin/token-p47-gateway`，私有配置和
   独立证书在 `/etc/token-p47/`。`/etc/token-primary/before-compression.cfg` 为
@@ -25,8 +25,9 @@ HAProxy reload / 重启后默认透传；确认配置、证书、配对限额和
   再次开启，核对独立/原证书、存量 TLS 连接、其他 SNI 和 6 个 HAProxy frontend。
   邮件的 `mailu` server 无主动检查，`no check` 是原始状态；检查须比对变更前基线。
 
-API: `GET /traffic/primary-mode` / `POST`，沿用管理员校验和同源保护。
-主机服务只接受 UID 65532 的 `/mode` 请求，通过固定的 `ecs-99`、严格主机密钥校验和
+Traffic 在 `GET /traffic/dns.json` 中为所有已登录用户返回 `primary` 状态；
+旧 `/traffic/primary-mode` 接口已移除，不再颁发切换票据。
+主机服务只接受 UID 65532 的 `GET /mode` 请求，通过固定的 `ecs-99`、严格主机密钥校验和
 固定程序读取 HAProxy master socket。不得将管理 socket、SSH 或配置文件交给 Pod。
 单独安装 `primary_{edge,mode}.py` 到 `/opt/token-secondary-control/`（root:root 0644），
 使用匹配的 `controller.py`、`fleet.py`，安装并启用 `token-primary-mode.socket`。
@@ -35,11 +36,8 @@ API: `GET /traffic/primary-mode` / `POST`，沿用管理员校验和同源保护
 * `native`：尚无压缩后端，走原透传。`passthrough`：后端处于 MAINT。
 * `compressed`：后端 UP，精确 Token SNI 才走本机压缩。`fallback`：后端 DOWN，
   新连接回到原 Web 后端，检查恢复后可重新使用压缩。检测窗口内的失败请求不能重放。
-* `{"mode":"passthrough"}` 不依赖 DNS、负载、验收文件或开启票据，撤销已有票据，
-  将固定服务器置为 MAINT，再读运行态。HTTP 成功不等于已有 HTTP/2 连接已结束。
-* `{"mode":"compressed","ticket":"…"}` 要求 90 秒内的一次性票据，重新核对两条
-  Web 路径、精确配置、验收文件、本机严格 TLS 和 `/health`。进程重启使票据失效。
-  页面只传操作名及票据；无任意主机、地址、端口、文件、命令或站点参数。
+* 手动维护只通过已验证的运维会话执行。`primary_edge.py off` 无需验收文件；
+  `on` 重新核对双回程、当前配置摘要和本机严格 TLS `/health`。两者只影响运行态。
 
 ## 47 接入门槛
 
@@ -65,18 +63,22 @@ python3 -IB prepare_primary.py --hostname "$PRIMARY_HOST" --fingerprint "$PRIMAR
    取消、字节一致性、不重放和并发上限；核对其他站点和邮件的现有基线。
 2. `primary_edge.candidate(original_text)` 离线生成候选 HAProxy 配置。人工审阅差异、
    备份原配置，确认没有其他覆盖或状态文件，执行 `haproxy -c`，经授权平滑 reload。
-   默认 `disabled`，每次 reload 都回透传。保留原 WireGuard 主路径和 SSH 备用。
+   首次准备使用 `disabled`，保留原 WireGuard 主路径和 SSH 备用。
    验证 `MAINT`、原两条路径、精确 SNI、非 Token 站点及其他前端。不能仅凭 HAProxy
    配置语法通过就签发验收记录。
 3. 完成上述验收后，运维才能在 47 独立写入 `/etc/token-primary/accepted.sha256`
    （已获确认的 HAProxy 配置 SHA-256 十六进制文本，目录和文件 root 所有、禁止组和
    其他用户写入）。配置变更后重新核验。切换时核对日志、连接及失败计数；使用独立证书
    指纹区分透传与压缩。DNS 变更不是验证步骤。
-4. 紧急回退：页面「切回透传」。管理页不可用时，在已验证的 47 维护会话通过
+4. 首次验收完成后用 `primary_edge.promote` 仅移除该已核后端的 `disabled`。
+   备份配置及摘要，检查语法后平滑重载。核对六个前端、两条回程、非 Token SNI、
+   独立叶证书及健康，再更新验收摘要。首次默认压缩前的恢复副本在
+   `/etc/token-primary/before-standard-1e6b87505405/`；恢复前确认无后续配置变更。
+5. 紧急回退：在已验证的 47 维护会话通过
    `/run/haproxy-master.sock` 发 `@1 disable server token47_compression/edge`，
    用 `@1 show stat` 回读 MAINT；核对 Token 公网证书、健康、其他入口和两条回程。
-   保留网关直到旧流结束。必要时撤下验收文件、恢复已验证的原配置并平滑 reload。
-   回滚管理页之前先确认透传，再恢复 ConfigMap 并停止控制 socket 和服务。
+   保留网关直到旧流结束。此操作不跨 reload；需持久透传时，恢复对应的禁用配置
+   和验收摘要，检查语法、平滑 reload 后重新核对运行态。
 
 本机测试：`HAPROXY=/path/to/haproxy python3 -IB -m unittest discover -s . -p test_primary.py`。
 只在临时目录使用合成 TLS、独立 master socket 和随机 loopback 端口。

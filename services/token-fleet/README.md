@@ -10,8 +10,8 @@ state at cutover. The L7 traffic path requires separate verification.
 
 `../token-secondary/control/fleet.json` holds 3–10 entries. Preserve the stable
 IDs of 47 (recovery), 115 and 120. `mode` selects passthrough or relay metrics;
-it does not change listeners. Keep 47 on passthrough until its independent
-conversion has been tested. `mbps` is the provisioned rate, `plannedMbps` is
+it does not change listeners. 47 defaults to its independent compression
+backend with automatic passthrough on failure. `mbps` is the provisioned rate, `plannedMbps` is
 the lower planning ceiling. Do not count the temporary 10 Mbps on 47 as
 permanent capacity. Account for unrelated Web traffic and the shared origin.
 
@@ -298,7 +298,10 @@ rejections and application 5xx counts have different meanings.
 seconds. It requires the operator on minipc, current pinned inventory and
 matching provider snapshot. It cannot add an uncommissioned slot, increase
 a policy weight or revive a paused DNS entry. Inventory drift stops the
-sender. Use a dedicated SSH key per receiving host, pinned host key and
+sender. Missing, malformed or stale provider snapshots withdraw every worker
+until the next valid read. Both receivers release the exclusive lock when an
+SSH client fails to deliver a complete line within 20 seconds, even on a partial
+write. `state.json` survives reconnect for replay protection. Use a dedicated SSH key per receiving host, pinned host key and
 canonical alias, with only a forced `python3 -IB /opt/traffic-slb/slb_stream.py receive`
 command under a restricted service account (no TTY, forwarding, or arbitrary
 command). Send stdin without an SSH command. Keep `/etc/traffic-slb/routes.json`

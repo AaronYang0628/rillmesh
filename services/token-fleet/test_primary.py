@@ -15,7 +15,7 @@ from unittest.mock import Mock, patch
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import primary_edge as edge
 from prepare import load, render
-from primary_mode import Switch
+from primary_mode import Status, Handler
 
 
 class Primary(unittest.TestCase):
@@ -38,21 +38,17 @@ class Primary(unittest.TestCase):
             self.assertNotIn("direct.service", (dest / "minipc/verify-ingress.py").read_text())
             subprocess.run(["sha256sum", "--quiet", "-c", "SHA256SUMS"], cwd=dest, check=True)
 
-    def test_off_supersedes_stale_enable_even_without_dns_and_after_a_restart(self):
+    def test_dashboard_cannot_switch_or_receive_control_tickets(self):
         run = Mock(return_value={"mode": "passthrough", "ready": True})
-        gate = Switch(run)
-        ticket = gate.response()[1]["ticket"]
-        request = dict(mode="compressed", ticket=ticket)
-        self.assertEqual(Switch(run).response(request)[0], 409)
-        self.assertEqual(gate.response(dict(mode="passthrough", host="wrong"))[0], 400)
-        self.assertEqual(gate.response(dict(mode="passthrough"))[0], 200)
-        self.assertEqual(gate.response(request)[0], 409)
-        run.assert_called_with("off")
-        request["ticket"] = gate.response()[1]["ticket"]
-        run.return_value = {"mode": "compressed", "ready": False}
-        self.assertEqual(gate.response(request)[0], 200)
-        self.assertEqual(gate.response(request)[0], 409)
-        self.assertEqual(gate.response(dict(mode="passthrough"))[0], 503)
+        req = Mock(peer_uid=65532, path="/mode", command="POST")
+        req.server.status = Status(run)
+        Handler.do_POST(req)
+        req._reply.assert_called_once_with(405, {})
+        run.assert_not_called()
+        req.command = "GET"
+        Handler.do_GET(req)
+        req._reply.assert_called_with(200, {"mode":"passthrough"})
+        run.assert_called_once_with()
 
     def test_off_does_not_require_acceptance_or_health(self):
         with patch.object(edge, "status", side_effect=[("fallback", False), ("passthrough", False)]), \
@@ -116,7 +112,7 @@ backend web_https_backend
     server minipc_wg 127.0.0.1:{old.server_address[1]} check inter 100ms rise 1
     server minipc_ssh 127.0.0.1:{old.server_address[1]} check inter 100ms rise 1 backup
 """
-            config = edge.candidate(source).replace("/etc/ssl/certs/ca-certificates.crt", ca)
+            config = edge.promote(edge.candidate(source)).replace("/etc/ssl/certs/ca-certificates.crt", ca)
             config = config.replace(":19843 ", f":{new.server_address[1]} ").replace("inter 2s", "inter 100ms")
             path, master = base / "proxy.cfg", str(base / "master")
             path.write_text(config)
@@ -132,14 +128,12 @@ backend web_https_backend
                 try:
                     for _ in range(100):
                         try:
-                            if edge.status() == ("passthrough", True):
+                            if edge.status() == ("compressed", True):
                                 break
                         except (OSError, KeyError):
                             pass
                         time.sleep(0.02)
-                    self.assertEqual(edge.status(), ("passthrough", True))
-                    self.assertEqual(probe(), b"old")
-                    self.assertEqual(edge.operate("on")["mode"], "compressed")
+                    self.assertEqual(edge.status(), ("compressed", True))
                     self.assertEqual(probe(), b"new")
                     self.assertEqual(probe("other.invalid"), b"old")
                     with connect(edge.HOST) as stream:
@@ -150,10 +144,15 @@ backend web_https_backend
                             time.sleep(0.05)
                         self.assertEqual(edge.status()[0], "fallback")
                         self.assertEqual(probe(), b"old")
-                        self.assertEqual(edge.operate("off")["mode"], "passthrough")
                         new.up = True
                         stream.sendall(b"still open")
                         self.assertEqual(stream.recv(3), b"new")
+                        for _ in range(50):
+                            if edge.status()[0] == "compressed":
+                                break
+                            time.sleep(0.05)
+                        self.assertEqual(probe(), b"new")
+                        self.assertEqual(edge.operate("off")["mode"], "passthrough")
                         self.assertEqual(probe(), b"old")
                 finally:
                     proc.terminate()
