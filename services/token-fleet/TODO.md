@@ -42,9 +42,11 @@ cat ~/.local/state/traffic-vpc-ops/mesh-grants-5/traffic-peer-120-yh.json
   均分、字节一致、取消传递、满载拒绝、失败不重放和跨节点 WebSocket 帧往返。
   独立 24 × 10 MiB 上传压测通过。五台隔离调度器已更新满载判定；实测 120 推送中断时
   调度失效而本机网关正常，rxt 调度进程停机后四台均摘除，重启后恢复，五台公网均健康。
-- [ ] **业务验收。** 使用 `verify_request.py` 的交互模式和受控测试账号，验证模型与 WebSocket。
-  另核对登录、OAuth、Helper、真实 SSE 首包和取消、
-  WebSocket 升级及双向消息。核对字节一致、上传后不重放、不重复计费；匿名 401 只证明鉴权生效。
+- [x] **真实用户探测。** 操作者在 e05 本机完成 `glm-5.3-flash` Responses SSE（32 KiB 补齐，
+  首字 3.993 s，总计 3.994 s，OK，144 tokens）；e05 → 115 完成鉴权 WebSocket 101 和
+  Ping/Pong。调度矩阵与两次归属一致；Ping/Pong 不代表 WebSocket 模型业务已验收。
+- [ ] **跨机业务验收。** 使用 `verify_request.py --front e05 --via 115` 定向验证真实模型流，
+  另核对登录、OAuth、Helper、取消、WebSocket 业务消息和计费记录。结果不明时不重放。
 - [ ] **生产容量与排空。** 验证共享回源饱和、旧 HTTP/2 连接和长流排空。
   单独测首跳公网出口、私网流量、内存与首包延迟，不能把五台限额相加当作实测容量。
 - [x] **只读调度面板。** Traffic 已接入压缩上传分布、入口→执行节点矩阵、就绪和在途、

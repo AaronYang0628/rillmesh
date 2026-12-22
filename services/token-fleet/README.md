@@ -384,8 +384,9 @@ Never send it through chat, environment variables, files or command arguments.
 
 ```sh
 python3 -IB verify_request.py --front e05
+python3 -IB verify_request.py --front e05 --via 115
 python3 -IB verify_request.py --front e05 --ws
-python3 -IB verify_request.py --front e05 --call --protocol responses --model "$APPROVED_MODEL" --pad
+python3 -IB verify_request.py --front e05 --via 115 --call --protocol responses --model "$APPROVED_MODEL" --pad
 ```
 
 Run the last two only with an approved test account and spend limit. The
@@ -395,6 +396,15 @@ up to 128 output tokens. `--pad` reaches the compression threshold with JSON
 whitespace. No retry or redirect is allowed. Use one probe at a time; if the
 counter difference is ambiguous or the result is uncertain, reconcile usage
 without replay. A local assignment is not proof of a cross-node model call.
+
+`--via` requires both endpoints to be isolated, mutually registered and ready.
+The sender must run the version with `slb_trial.py` support. An exclusive
+operator lock under `~/.local/state/traffic-slb/` narrows only that front's
+outgoing numeric feed, never raises a weight and expires after 45 seconds at
+most. A matching, fresh direct-mode observer snapshot is required. The CLI
+checks the actual one-worker weights, readiness and counter generation before
+sending, then verifies return to the full pool. The lock contains no secrets.
+Never delete a live lock file. Do not switch listeners during a probe.
 
 The current isolated scheduler release is `af637d36226662be1965799b28c310281cefbaf9304bc996fcdff5a5dff3976f`.
 Rollback per host with the adjacent `traffic-slb.before-5090540945fe`

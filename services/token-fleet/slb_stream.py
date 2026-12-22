@@ -110,6 +110,7 @@ def send(policy_path, front=None):
         raise RuntimeError("wrong sender")
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     import slb
+    import slb_trial
     folder = Path("/run/uptime-traffic")
     inventory = slb.load()
     while True:
@@ -127,6 +128,7 @@ def send(policy_path, front=None):
                 raise ValueError("unknown front")
             routes = slb.read(policy_path.parent / f"routes-{front}.json")
             state = narrow(state, routes, front)
+            slb_trial.restrict(state, front, folder)
         print(json.dumps(state, separators=(",", ":"), sort_keys=True, allow_nan=False), flush=True)
         time.sleep(5)
 
