@@ -31,7 +31,7 @@ sys.path.insert(0, str(Path.home() / "Ops/docs/scripts/token-gateway"))
 import probe
 
 
-def counts(front, members, via=None, wait=0):
+def counts(front, members, via=None, wait=0, *, attribution=False):
     expected = {via} if via else set(members)
     until = time.monotonic() + wait
     while True:
@@ -46,7 +46,7 @@ curl -q -fsS --noproxy '*' --max-time 3 http://127.0.0.1:23444/metrics""").decod
         generation, enabled, *lines = raw.splitlines()
         values = dict(line.split() for line in lines)
         ready = {k for k in members if values[f'slb_ready{{node="{k}"}}'] == "1"}
-        if ready == expected == set(json.loads(enabled)):
+        if attribution or ready == expected == set(json.loads(enabled)):
             return generation, {k: int(values[f'slb_requests_total{{node="{k}"}}']) for k in members}
         if time.monotonic() >= until:
             raise SystemExit("隔离调度就绪集合未确认，请核对面板，勿重复提交推理。")
@@ -56,7 +56,7 @@ curl -q -fsS --noproxy '*' --max-time 3 http://127.0.0.1:23444/metrics""").decod
 @contextmanager
 def directed(front, config, via):
     members = config["members"]
-    generation, before = counts(front, members)
+    generation, before = counts(front, members, wait=15)
     if via is None:
         yield generation, before, None
         return
@@ -70,7 +70,10 @@ def directed(front, config, via):
             yield generation, before, expires
     finally:
         # Check that the ordinary feed restored all peers even on cancellation.
-        counts(front, members, wait=25)
+        try:
+            counts(front, members, wait=25)
+        except (SystemExit, Exception):
+            print("常规候选尚未全部确认就绪，请核对面板，不要重发请求。", file=sys.stderr)
 
 
 @contextmanager
@@ -191,7 +194,7 @@ def main():
                         or expires - slb_trial.now_ms() < 10000):
                     raise SystemExit("定向窗口已变化，未发送。")
             request(client, opts, headers)
-    current, after = counts(opts.front, members)
+    current, after = counts(opts.front, members, attribution=True)
     delta = {k: after[k]-before[k] for k in members}
     if generation != current or sorted(delta.values()) != [0]*(len(delta)-1)+[1]:
         raise SystemExit("无法唯一归属执行节点，请核对矩阵。不要重试推理。")
