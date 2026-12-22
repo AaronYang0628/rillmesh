@@ -208,6 +208,7 @@ systemctl is-active --quiet traffic-slb.service
 
 def staged_routes(inv, n):
     require(n in NODES, "unknown front")
+    require(not os.path.lexists(CONF/f"production-{n}"), "public front is not eligible for staging")
     config = slb.read(CONF/f"routes-{n}.json")
     require(config == routes(inv, n, config["members"][1:]), "unexpected starting set")
     require(remote(n, "cat /etc/traffic-slb/routes.json") == encoded(config), "front drift")

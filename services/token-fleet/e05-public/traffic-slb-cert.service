@@ -1,0 +1,16 @@
+[Unit]
+Description=Refresh the e05 public scheduler identity after edge renewal
+After=token-e05-edge.service
+ConditionPathExists=/etc/systemd/system/traffic-slb.service.d/20-public.conf
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/traffic-slb-cert
+TimeoutStartSec=720s
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+LimitCORE=0

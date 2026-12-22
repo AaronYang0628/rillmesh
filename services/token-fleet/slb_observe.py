@@ -43,7 +43,10 @@ def mode():
     args=(P("/proc")/str(pid)/"cmdline").read_bytes().split(b"\0")[:-1]
     expected=[("/opt/"+service+"/candidate/token-direct").encode(),b"-direct-test" if name=="115" else b"-dedicated"]
     if args==expected:return "direct"
-    if args==expected+[b"-slb"]:return "slb"
+    if args==expected+[b"-slb"]:
+        if name=="e05" and not P("/etc/traffic-slb/public-enabled").exists():
+            return "direct"
+        return "slb"
     return "unknown"
 def sample():
     if hashlib.sha256(P("/etc/traffic-slb/routes.json").read_bytes()).hexdigest()!=digest:

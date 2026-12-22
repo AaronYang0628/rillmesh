@@ -1,0 +1,10 @@
+[Unit]
+Description=Compare installed and served e05 scheduler identity
+
+[Timer]
+OnBootSec=5min
+OnUnitActiveSec=15min
+AccuracySec=30s
+
+[Install]
+WantedBy=timers.target

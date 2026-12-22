@@ -13,6 +13,7 @@ class Trial(unittest.TestCase):
     def setUp(self):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.enterContext(patch.object(trial, "DIRECTORY", self.root))
+        self.enterContext(patch.object(trial, "CONFIG", self.root))
         self.fleet = "a" * 64
         self.live = dict(local="e05", fleet=self.fleet, at=100000, mode="direct")
 
@@ -41,3 +42,8 @@ class Trial(unittest.TestCase):
             self.assertEqual(self.weights(), [0,2,0])
         trial.lease_path("e05").write_bytes(old)
         self.assertEqual(self.weights(), [3,2,0])
+
+    def test_production_interlock_overrides_lease_and_observer(self):
+        with trial.hold("e05","115",self.fleet):
+            (self.root / "production-e05").touch()
+            self.assertEqual(self.weights(), [3,2,0])

@@ -8,6 +8,7 @@ import stat
 import time
 
 DIRECTORY = Path.home() / ".local/state/traffic-slb"
+CONFIG = Path("/etc/traffic-slb")
 LIFETIME = 45000
 
 
@@ -42,6 +43,8 @@ def hold(front, worker, fleet):
 
 def restrict(state, front, snapshots):
     """Only remove weight; never override a withdrawal or add a destination."""
+    if os.path.lexists(CONFIG / f"production-{front}"):
+        return
     try:
         fd = os.open(lease_path(front), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
         with os.fdopen(fd, "rb") as stream:
