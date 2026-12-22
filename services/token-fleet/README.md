@@ -299,9 +299,11 @@ is separate from mesh membership; 47 participates in private validation only.
 The five isolated fronts use private TCP 23445 and an individual feed per
 front. Each front can select its own edge and all four direct neighbors.
 Every direction rejected clients without a certificate. The public gateways continue to serve directly.
-Only uncredentialed directed checks passed: health, login UI, Helper, and
-expected API and WebSocket authentication rejection. This does not certify
-authenticated streaming, public failover or model requests.
+All directions passed health, login UI, Helper and anonymous API/WebSocket
+authentication checks. On the isolated e05 front, the operator also verified
+authenticated Responses SSE locally and via 115, plus an authenticated
+WebSocket upgrade and Ping/Pong via 115. See the [acceptance checklist](TODO.md)
+for remaining business and public failover checks.
 
 `slb.py` reads local numeric fixtures and renders two inputs for the separate
 `scripts/token-gateway/cmd/traffic-slb` binary in the docs repository. No

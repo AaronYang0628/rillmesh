@@ -45,8 +45,12 @@ cat ~/.local/state/traffic-vpc-ops/mesh-grants-5/traffic-peer-120-yh.json
 - [x] **真实用户探测。** 操作者在 e05 本机完成 `glm-5.3-flash` Responses SSE（32 KiB 补齐，
   首字 3.993 s，总计 3.994 s，OK，144 tokens）；e05 → 115 完成鉴权 WebSocket 101 和
   Ping/Pong。调度矩阵与两次归属一致；Ping/Pong 不代表 WebSocket 模型业务已验收。
-- [ ] **跨机业务验收。** 使用 `verify_request.py --front e05 --via 115` 定向验证真实模型流，
-  另核对登录、OAuth、Helper、取消、WebSocket 业务消息和计费记录。结果不明时不重放。
+- [x] **跨机模型 SSE。** 操作者使用 `--front e05 --via 115 --call --model glm-5.3-flash --pad`
+  完成一次真实 Responses 流，首字和总耗时均为 2.756 s，返回 OK，89 tokens。同期 5 分钟
+  矩阵中 e05 仅向 115 分配 1 次，无改派、后端 503 或传输失败。定向锁已释放，五台均恢复
+  5/5 候选就绪。单次结果不用于判断提速或核销账单。
+- [ ] **其余跨机业务验收。** 核对登录、OAuth、Helper、真实流取消、WebSocket 业务消息
+  和计费记录。结果不明时不重放。
 - [ ] **生产容量与排空。** 验证共享回源饱和、旧 HTTP/2 连接和长流排空。
   单独测首跳公网出口、私网流量、内存与首包延迟，不能把五台限额相加当作实测容量。
 - [x] **只读调度面板。** Traffic 已接入压缩上传分布、入口→执行节点矩阵、就绪和在途、
