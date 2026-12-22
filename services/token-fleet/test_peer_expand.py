@@ -53,6 +53,18 @@ class Expand(unittest.TestCase):
         with self.assertRaises(pc.check.Stop):
             expand.select(self.cfg, ("47", "120"))
 
+    def test_staggered_grants_do_not_repin_the_other_requester(self):
+        yh = expand.inventory_for(("e04", "e05"))
+        wrq = expand.inventory_for(("120", "e04"))
+        self.assertEqual(yh[1], ["e04"])
+        self.assertEqual(wrq[1], ["120"])
+        self.assertEqual(wrq, expand.inventory_for(("120", "e05")))
+        self.assertNotEqual(yh[0], wrq[0])
+        self.assertEqual(expand.inventory_for(("47", "e05")), ("mesh-grants-5/mesh-47.json", []))
+        self.assertEqual(expand.inventory_for(("115", "e05")), ("mesh-members.json", []))
+        with self.assertRaises(pc.check.Stop):
+            expand.inventory_for(("e05", "e04"))
+
     def test_distinct_pairs(self):
         journals = []
         for target in ("e04", "e05"):

@@ -22,6 +22,17 @@ REMAINING = {("115", "47"), ("47", "120"), ("47", "e04"), ("47", "e05"),
              ("120", "e04"), ("120", "e05"), ("e04", "e05")}
 
 
+def inventory_for(sides):
+    require(sides in PAIRS | REMAINING, "未登记的连接方向")
+    if sides in PAIRS:
+        return "mesh-members.json", []
+    if "47" in sides:
+        return "mesh-grants-5/mesh-47.json", []
+    # Each requester is approved independently. A later grant must not
+    # change the digest required to verify or roll back an earlier pair.
+    return f"mesh-grants-5/mesh-request-{sides[0]}.json", [sides[0]]
+
+
 def select(cfg, sides):
     require(sides in PAIRS | REMAINING, "未登记的连接方向")
     members = cfg["members"]
@@ -56,12 +67,11 @@ def select(cfg, sides):
 
 def run(phase, sides, fingerprint):
     cfg = check.load_config()
-    name = "mesh-members.json"
-    if sides in REMAINING:
-        name = "mesh-grants-5/mesh-47.json" if "47" in sides else "mesh-complete.json"
+    name, approved = inventory_for(sides)
     raw = check.private_file(check.STATE / name)
     require(hashlib.sha256(raw).hexdigest() == fingerprint, "新清单版本不匹配")
     mesh = json.loads(raw)
+    require(mesh.get("extraRequest", []) == approved, "清单与发起授权不匹配")
     require(mesh["operator"] == cfg["operator"] and
             all(mesh["members"][n] == row for n, row in cfg["members"].items()), "原两端身份发生变化")
     members = select(mesh, sides)
