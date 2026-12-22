@@ -195,6 +195,44 @@ files matched docs `48ae51b`. These are recovery references for the original
 three records only. Do not reset an entire operational checkout: extract the
 specific files to a staging directory and verify them against the backup.
 
+## Rolling gateway upgrades (115 and 120)
+
+Build the same `token-gateway` for origin and edge, and `token-direct` from
+`./cmd/ingress` with `CGO_ENABLED=0 go build -mod=readonly -buildvcs=false -trimpath`.
+Run the Go race suite and vet. The reviewed release directory is
+`/opt/token-<secondary|wrq>/p0-e9f910bf95e5` on each corresponding host,
+root-only, with `<binary>.previous` for rollback. Check the complete SHA-256
+of each binary against the reviewed build, both on disk and via the unit's
+`/proc/<MainPID>/exe`. Do not run a fixture on a live origin.
+
+Verified SHA-256 for this release only:
+
+```text
+e9f910bf95e56347442da9a11a1588c36f36523133faf2083ff1e7c85bb5e425  token-gateway
+bc49c5a04564fd3a77bcf4a12b92dbc6a5f1ef7cf30900abca5db622c124991a  token-direct
+```
+
+1. Require explicit approval for the temporary DNS weights and verified spare
+   capacity. Disable automatic adjustments, withdraw only the chosen entry,
+   verify the cloud allocation and both authorities, and keep serving cached
+   clients. Confirm all isolated fronts withdrew that worker. For a live L7
+   deployment, drain it in the L7 policy first.
+2. Require matching fresh provider observations at least one TTL apart and
+   both live inflight gauges at zero. A TTL alone does not drain reused TLS
+   connections. Check queues, last activity and paired sockets. Do not interrupt
+   streams. Switch the origin first and verify the limit socket and metrics.
+   Recheck both gauges before the edge's graceful HTTP shutdown. Wait for zero
+   direct connections before restarting the SNI router. Keep the existing
+   unit arguments and the 115 guard/redirect lifecycle; never enable `-slb`
+   as part of a binary upgrade.
+3. Run `sh verify-private.sh` and `python3 -IB verify-ingress.py --direct`
+   in the respective private service directory. Verify the paired limit,
+   compression threshold, independent test SNI on 115 and all public endpoints.
+   Restore the approved allocation and confirm readback before the next node.
+   On failure keep the entry drained, reconcile exact running versions and
+   restore only changed files from the matching host's verified backups
+   (edge/router before origin). Recheck health before restoring traffic.
+
 ## Automatic DNS (operator opt-in)
 
 `token-auto-dns.service` on minipc starts in manual mode on first install.
