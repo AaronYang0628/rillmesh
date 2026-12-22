@@ -6,12 +6,34 @@ operational checkout is a deployment.** The management plane was deployed on
 2026-12-21. No test ratio is a deployment default. Read the current provider
 state at cutover. The L7 traffic path requires separate verification.
 
+## Start here: which service owns the change?
+
+`token.72602.space` carries application traffic. `uptime.72602.space/traffic/`
+is a separate management application. Neither is served by the Hugo handbook.
+The two checkouts on `72602-minipc` are `~/Ops/docs` and `~/Ops/ops-private`.
+
+| Task | Source and runtime | Verification / recovery |
+|---|---|---|
+| Change the dashboard or its API | `docs/scripts/token-traffic/README.md` and `docs/manifests/uptimekuma/traffic.yaml`. Kustomize packages the browser assets and the Node.js `observer.cjs` server. Manually applied to `monitor/uptime-traffic` on minipc. | Compare the ConfigMap, restart the dashboard, check Kuma login and `/traffic/dispatch.json`. Restore the old ConfigMap **and** restart to roll back. |
+| Diagnose missing data | [AliDNS snapshot](../uptime-traffic/README.md), per-node load collectors and [SLB observers](#read-only-request-monitoring) on minipc write `/run/uptime-traffic/`. | Check file age and inventory revision. A missing sample is unknown. `traffic-slb-feed@` supplies **live dispatch** and must stay running. |
+| Diagnose an admin operation | `../token-secondary/control/` and the member, limit and automatic DNS services expose separate sockets in `/run/token-secondary-control/`. | Check the operator session, socket unit, installed inventory and readback. Never retry an ambiguous write before checking its result. |
+| Change request handling | `docs/scripts/token-gateway/` builds the Go binaries. ECS runs the SNI router or HAProxy, scheduler and edge. The matching origin and return links run on minipc. | Read the [five-front procedure](e05-public/README.md), [47 exceptions](primary-mode.md) and [acceptance gaps](TODO.md). Verify new-connection bypass, worker drain and existing streams separately. |
+
+Start with these read-only checks on minipc. They do not run staging probes:
+
+```bash
+kubectl -n monitor get deploy,svc uptime-traffic
+systemctl is-active uptime-traffic-alidns-snapshot.timer
+systemctl show traffic-slb-{observe,feed}@{47,115,120,e04,e05}.service -p Id,SubState,NRestarts
+stat -c '%y %n' /run/uptime-traffic/{nodes,status,slb-*}.json
+```
+
 ## Inventory and staging
 
 `../token-secondary/control/fleet.json` holds 3–10 entries. Preserve the stable
 IDs of 47 (recovery), 115 and 120. `mode` selects passthrough or relay metrics;
-it does not change listeners. 47 defaults to its independent compression
-backend with automatic passthrough on failure. `mbps` is the provisioned rate, `plannedMbps` is
+it does not change listeners. 47 prefers the healthy scheduler, falls back to
+local compression, then Web passthrough. `mbps` is the provisioned rate, `plannedMbps` is
 the lower planning ceiling. Do not count the temporary 10 Mbps on 47 as
 permanent capacity. Account for unrelated Web traffic and the shared origin.
 
@@ -213,10 +235,10 @@ bc49c5a04564fd3a77bcf4a12b92dbc6a5f1ef7cf30900abca5db622c124991a  token-direct
 ```
 
 1. Require explicit approval for the temporary DNS weights and verified spare
-   capacity. Disable automatic adjustments, withdraw only the chosen entry,
-   verify the cloud allocation and both authorities, and keep serving cached
-   clients. Confirm all isolated fronts withdrew that worker. For a live L7
-   deployment, drain it in the L7 policy first.
+   capacity. Disable automatic DNS adjustments. Drain the worker in L7 first,
+   confirming zero weight and no outstanding assignments at every front.
+   Then withdraw only the chosen DNS entry, verify the cloud allocation and
+   both authorities, and keep serving cached clients.
 2. Require matching fresh provider observations at least one TTL apart and
    both live inflight gauges at zero. A TTL alone does not drain reused TLS
    connections. Check queues, last activity and paired sockets. Do not interrupt
@@ -454,14 +476,18 @@ remote readiness indicators. A missing row or a snapshot older than 35 s is
 unknown. Per-front 5/15/20/60 minute counts restart after a process change,
 counter decrease or sampling gap. A new observer needs two samples. Direct
 ingress is a configuration observation, not an estimate based on request
-counts. Explicit staging calls appear in the matrix; automatic probes do
+counts. Explicit requests through the scheduler appear in the matrix; its internal probes do
 not. The gateway distribution uses completed encoded uploads only.
 
 To roll back, restore the previous Traffic ConfigMap and roll its Deployment,
 then disable only `traffic-slb-observe@{47,115,120,e04,e05}.service` with
 `--now`. Do not disable `traffic-slb-feed@` or the existing load collectors.
 
-### Direct staging and restoration
+### Direct staging and restoration (isolated environments only)
+
+All five installed IDs are serving production. The examples below describe
+initial provisioning. Do not stop a production feed, replace live state or
+use a self-signed front on a serving node.
 
 `slb_stage.py` only provisions the isolated path. `setup` is once per fleet,
 not per addition. The private CA stays under `/etc/traffic-slb/issuer` on
