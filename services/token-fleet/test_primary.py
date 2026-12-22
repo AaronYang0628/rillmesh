@@ -92,7 +92,18 @@ class Primary(unittest.TestCase):
                 self.addCleanup(server.server_close)
                 self.addCleanup(server.shutdown)
                 return server
-            old, new = site(b"old"), site(b"new")
+            old, new, slb = site(b"old"), site(b"new"), site(b"slb")
+            class Ready(socketserver.StreamRequestHandler):
+                def handle(self):
+                    self.connection.settimeout(2)
+                    if self.rfile.readline().startswith(b"GET /ready "):
+                        code = b"200 OK" if self.server.up else b"503 Unavailable"
+                        self.wfile.write(b"HTTP/1.1 "+code+b"\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+            ready = socketserver.ThreadingTCPServer(("127.0.0.1", 0), Ready)
+            ready.up, ready.daemon_threads = False, True
+            threading.Thread(target=ready.serve_forever, daemon=True).start()
+            self.addCleanup(ready.server_close)
+            self.addCleanup(ready.shutdown)
             with socket.socket() as sock:
                 sock.bind(("127.0.0.1", 0))
                 port = sock.getsockname()[1]
@@ -112,7 +123,11 @@ backend web_https_backend
     server minipc_wg 127.0.0.1:{old.server_address[1]} check inter 100ms rise 1
     server minipc_ssh 127.0.0.1:{old.server_address[1]} check inter 100ms rise 1 backup
 """
-            config = edge.promote(edge.candidate(source)).replace("/etc/ssl/certs/ca-certificates.crt", ca)
+            config = edge.schedule(edge.promote(edge.candidate(source)))
+            with self.assertRaises(ValueError):
+                edge.schedule(config)
+            config = config.replace("/etc/ssl/certs/ca-certificates.crt", ca)
+            config = config.replace("23443", str(slb.server_address[1])).replace("23444", str(ready.server_address[1]))
             config = config.replace(":19843 ", f":{new.server_address[1]} ").replace("inter 2s", "inter 100ms")
             path, master = base / "proxy.cfg", str(base / "master")
             path.write_text(config)
@@ -122,6 +137,12 @@ backend web_https_backend
                 with connect(host) as conn:
                     conn.sendall(b"probe")
                     return conn.recv(3)
+            def wait_route(expected):
+                for _ in range(60):
+                    if probe() == expected:
+                        return
+                    time.sleep(0.05)
+                self.fail("unexpected Token route")
             with patch.object(edge, "MASTER", master), patch.object(edge, "ready", return_value=True):
                 proc = subprocess.Popen([os.environ["HAPROXY"], "-W", "-db", "-S", master, "-f", str(path)],
                                         stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
@@ -134,8 +155,22 @@ backend web_https_backend
                             pass
                         time.sleep(0.02)
                     self.assertEqual(edge.status(), ("compressed", True))
-                    self.assertEqual(probe(), b"new")
+                    wait_route(b"new")
                     self.assertEqual(probe("other.invalid"), b"old")
+                    ready.up = True
+                    wait_route(b"slb")
+                    self.assertEqual(probe("other.invalid"), b"old")
+                    with connect(edge.HOST) as held:
+                        held.sendall(b"one")
+                        self.assertEqual(held.recv(3), b"slb")
+                        ready.up = False
+                        wait_route(b"new")
+                        held.sendall(b"two")
+                        self.assertEqual(held.recv(3), b"slb")
+                    ready.up = True
+                    wait_route(b"slb")
+                    edge.cli("disable server token47_scheduler/front")
+                    wait_route(b"new")
                     with connect(edge.HOST) as stream:
                         new.up = False
                         for _ in range(50):

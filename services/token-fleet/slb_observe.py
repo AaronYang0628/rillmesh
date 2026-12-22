@@ -25,7 +25,7 @@ PEER = ("requests", "diverted", "backend_503", "transport_failures")
 # No files installed on the gateway. One bounded response per tick, over
 # the pinned management channel. EOF or a stalled controller ends the reader.
 REMOTE = r'''
-import hashlib,http.client,json,os,pathlib,signal,subprocess,sys
+import csv,hashlib,http.client,io,json,os,pathlib,signal,socket,subprocess,sys
 P=pathlib.Path
 name,service,digest=sys.argv[1:]
 def prop(unit,key):
@@ -33,11 +33,22 @@ def prop(unit,key):
 def mode():
     if name=="47":
         cfg=P("/etc/haproxy/haproxy.cfg").read_bytes()
-        if (prop("haproxy","ActiveState")=="active" and
-            hashlib.sha256(cfg).hexdigest()==P("/etc/token-primary/accepted.sha256").read_text().strip()
-            and b"23443" not in cfg and b"use_backend token47_compression " in cfg):
-            return "direct"
-        return "unknown"
+        if (prop("haproxy","ActiveState")!="active" or
+            hashlib.sha256(cfg).hexdigest()!=P("/etc/token-primary/accepted.sha256").read_text().strip()
+            or b"use_backend token47_compression " not in cfg):
+            return "unknown"
+        if b"23443" not in cfg:return "direct"
+        if b"use_backend token47_scheduler " not in cfg:return "unknown"
+        with socket.socket(socket.AF_UNIX,socket.SOCK_STREAM) as cli:
+            cli.settimeout(2)
+            cli.connect("/run/haproxy-master.sock")
+            cli.sendall(b"@1 show stat\nquit\n")
+            cli.shutdown(socket.SHUT_WR)
+            with cli.makefile("r") as stream:
+                rows=csv.DictReader(io.StringIO(stream.read(262144).lstrip("# ")))
+                status={(r["pxname"],r["svname"]):r["status"].split()[0] for r in rows if r.get("status")}
+        return "slb" if (status["token47_scheduler","front"]=="UP" and
+                         status["token47_compression","edge"]=="UP") else "direct"
     pid=int(prop(service+"-direct","MainPID"))
     if pid<=1:return "unknown"
     args=(P("/proc")/str(pid)/"cmdline").read_bytes().split(b"\0")[:-1]

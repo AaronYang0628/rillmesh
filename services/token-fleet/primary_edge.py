@@ -26,6 +26,32 @@ FRAGMENT = """backend token47_compression
     server edge 127.0.0.1:19843 disabled check check-ssl check-sni token.72602.space verify required verifyhost token.72602.space ca-file /etc/ssl/certs/ca-certificates.crt inter 2s fall 2 rise 2
 """
 DEFAULT_FRAGMENT = FRAGMENT.replace("19843 disabled check", "19843 check")
+SLB_RULE = ("use_backend token47_scheduler if { req.ssl_sni -i token.72602.space } "
+            "{ nbsrv(token47_scheduler) gt 0 } { nbsrv(token47_compression) gt 0 }")
+# Health checks terminate TLS only on their own probe connections. The
+# client stream is passed through byte-for-byte, without a second TLS layer.
+SLB_FRAGMENT = r"""backend token47_scheduler
+    mode tcp
+    option tcp-check
+    timeout check 2s
+    tcp-check connect port 23444
+    tcp-check send GET\ /ready\ HTTP/1.1\r\nHost:\ localhost\r\nConnection:\ close\r\n\r\n
+    tcp-check expect string HTTP/1.1\ 200
+    tcp-check connect port 23443 ssl sni token.72602.space
+    server front 127.0.0.1:23443 check verify required verifyhost token.72602.space ca-file /etc/ssl/certs/ca-certificates.crt inter 2s fall 1 rise 2
+"""
+
+
+def schedule(config):
+    """Add just the Token scheduler before the verified local edge rule."""
+    if (config.count(DEFAULT_FRAGMENT) != 1 or config.count(RULE) != 1 or
+            config.count("frontend web_https\n") != 1 or "token47_scheduler" in config or
+            "23443" in config or "23444" in config or "load-server-state-from-file" in config):
+        raise ValueError("unexpected scheduler baseline")
+    section = config.split("frontend web_https\n")[1].split("default_backend web_https_backend")[0]
+    if RULE not in section or "\nbackend " in section:
+        raise ValueError("wrong SNI inspection point")
+    return config.replace(RULE, SLB_RULE + "\n    " + RULE) + "\n" + SLB_FRAGMENT
 
 
 def promote(config):
