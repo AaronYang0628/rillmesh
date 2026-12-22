@@ -275,10 +275,12 @@ retains the current weights, including any paused records.
   is readable by UID 65532. Test the decision engine with
   `python3 -IB -m unittest discover -s . -p test_auto_dns.py`.
 
-## Request-level balancing (isolated integration)
+## Request-level balancing (rxt public canary)
 
 Track grant cleanup and production acceptance in the
-[five-node checklist](TODO.md). A completed mesh does not authorize cutover.
+[five-node checklist](TODO.md). The [e05 canary](e05-public/README.md)
+is the only publicly enabled L7 front. Its direct bypass is independent of
+DNS. Do not apply staging procedures to e05 or drain its feed as a rollback.
 
 The account owning 47 is the designated management account, not a transit
 router. See the [cross-account handoff](peer-handoff.md) for the proposed
@@ -294,13 +296,14 @@ private channel to each actual worker before putting L7 on a public path.
 Do not target public SNI listeners or expose the loopback edge or metrics
 port. Verify the bypass first, then canary the lower-traffic front and
 observe real traffic before switching the second. The [47 compressor](primary-mode.md)
-is separate from mesh membership; 47 participates in private validation only.
+is separate from mesh membership; 47 is also an eligible worker.
 
-The five isolated fronts use private TCP 23445 and an individual feed per
+The five schedulers use private TCP 23445 and an individual feed per
 front. Each front can select its own edge and all four direct neighbors.
-Every direction rejected clients without a certificate. The public gateways continue to serve directly.
+Every direction rejected clients without a certificate. 47, 115, 120 and
+e04 still use direct public ingress; all five workers can receive e05 requests.
 All directions passed health, login UI, Helper and anonymous API/WebSocket
-authentication checks. On the isolated e05 front, the operator also verified
+authentication checks. Before promotion, the operator verified
 authenticated Responses SSE locally and via 115, plus an authenticated
 WebSocket upgrade and Ping/Pong via 115. See the [acceptance checklist](TODO.md)
 for remaining business and public failover checks.
@@ -318,8 +321,8 @@ python3 -IB slb.py --output "$TMP/state.json" state \
 
 `routes.json` contains the membership, local worker (empty for an
 independent front), revision and optional exact member-to-private-IPv4 mapping.
-`--include-p47` is only for separate validation of the shared entry; apply
-it consistently to routes and state. The five-front private test policy is
+Apply `--include-p47` consistently to routes and state when including the
+shared worker. The five-front request policy is
 `{"fleet":"<same revision>","weights":{"47":1,"115":1,"120":1,"e04":1,"e05":1}}`.
 Supply every registered dedicated worker; exclude staged nodes. Relative weights
 0–100 are not DNS percentages. Set a worker to zero here before withdrawing
@@ -385,10 +388,10 @@ interactive terminal and a dedicated test user's key entered without echo.
 Never send it through chat, environment variables, files or command arguments.
 
 ```sh
-python3 -IB verify_request.py --front e05
-python3 -IB verify_request.py --front e05 --via 115
-python3 -IB verify_request.py --front e05 --ws
-python3 -IB verify_request.py --front e05 --via 115 --call --protocol responses --model "$APPROVED_MODEL" --pad
+python3 -IB verify_request.py --front e04
+python3 -IB verify_request.py --front e04 --via 115
+python3 -IB verify_request.py --front e04 --ws
+python3 -IB verify_request.py --front e04 --via 115 --call --protocol responses --model "$APPROVED_MODEL" --pad
 ```
 
 Run the last two only with an approved test account and spend limit. The
