@@ -372,6 +372,43 @@ The loopback acceptance script does not activate mesh routing: build
 here. It temporarily forwards three pinned SSH paths on minipc and only
 dispatches `GET /health`. This is not proof of direct ECS-to-ECS connectivity.
 
+### Read-only request monitoring
+
+`traffic-slb-observe@.service` runs on minipc independently of the feed and
+the gateways. `slb_observe.py` validates the management SSH alias, host key,
+private interface and exact installed route file before reading each front.
+It keeps a single SSH channel per front; the fixed remote command reads
+loopback counters, numeric policy weights, sample time and direct routing
+configuration. No monitoring port is exposed. A 30-second command timeout
+ends orphan readers. Inventory or route changes require restarting the
+matching observer. Never forward keys, private routes or raw SSH output to
+the cluster.
+
+From this directory on `72602-minipc`, after the matching code is merged:
+
+```sh
+python3 -IB -W error -m unittest discover -s . -p 'test_slb*.py'
+systemd-analyze verify --man=no ./traffic-slb-observe@.service
+sudo install -m0644 traffic-slb-observe@.service /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now traffic-slb-observe@{47,115,120,e04,e05}.service
+systemctl show traffic-slb-observe@{47,115,120,e04,e05}.service -p Id,SubState,NRestarts
+```
+
+Every ten seconds the observer atomically publishes `slb-<id>.json` in
+`/run/uptime-traffic/`. Traffic reads the snapshots through its existing
+read-only mount. At `/traffic/#dispatch`, verify all five rows and twenty
+remote readiness indicators. A missing row or a snapshot older than 35 s is
+unknown. Per-front 5/15/20/60 minute counts restart after a process change,
+counter decrease or sampling gap. A new observer needs two samples. Direct
+ingress is a configuration observation, not an estimate based on request
+counts. Explicit staging calls appear in the matrix; automatic probes do
+not. The gateway distribution uses completed encoded uploads only.
+
+To roll back, restore the previous Traffic ConfigMap and roll its Deployment,
+then disable only `traffic-slb-observe@{47,115,120,e04,e05}.service` with
+`--now`. Do not disable `traffic-slb-feed@` or the existing load collectors.
+
 ### Direct staging and restoration
 
 `slb_stage.py` only provisions the isolated path. `setup` is once per fleet,
