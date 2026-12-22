@@ -372,6 +372,36 @@ The loopback acceptance script does not activate mesh routing: build
 here. It temporarily forwards three pinned SSH paths on minipc and only
 dispatches `GET /health`. This is not proof of direct ECS-to-ECS connectivity.
 
+### Operator acceptance on isolated fronts
+
+From this directory on `72602-minipc`, with the matching docs checkout at
+`~/Ops/docs`, use the fixed operator SSH aliases. The client pins the front
+certificate via the management channel, uses TLS 1.3 over an SSH socket pair
+to the loopback scheduler, and never binds a listening port. The uncredentialed
+default performs one health check. `--ws` and `--call` require a trusted
+interactive terminal and a dedicated test user's key entered without echo.
+Never send it through chat, environment variables, files or command arguments.
+
+```sh
+python3 -IB verify_request.py --front e05
+python3 -IB verify_request.py --front e05 --ws
+python3 -IB verify_request.py --front e05 --call --protocol responses --model "$APPROVED_MODEL" --pad
+```
+
+Run the last two only with an approved test account and spend limit. The
+WebSocket check requires a 101 handshake and matching Pong; it sends no model
+payload. A confirmed `--call` sends exactly one potentially billable request,
+up to 128 output tokens. `--pad` reaches the compression threshold with JSON
+whitespace. No retry or redirect is allowed. Use one probe at a time; if the
+counter difference is ambiguous or the result is uncertain, reconcile usage
+without replay. A local assignment is not proof of a cross-node model call.
+
+The current isolated scheduler release is `af637d36226662be1965799b28c310281cefbaf9304bc996fcdff5a5dff3976f`.
+Rollback per host with the adjacent `traffic-slb.before-5090540945fe`
+after verifying the full prior digest `5090540945fe4c974511120dc8d671715fe2c20a520b9dc7712b906f2e8e58f2`,
+confirming staging isolation and no active streams. Restart only the isolated
+unit, then verify all five ready labels on each front before proceeding.
+
 ### Read-only request monitoring
 
 `traffic-slb-observe@.service` runs on minipc independently of the feed and
