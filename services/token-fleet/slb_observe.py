@@ -44,7 +44,7 @@ def mode():
     expected=[("/opt/"+service+"/candidate/token-direct").encode(),b"-direct-test" if name=="115" else b"-dedicated"]
     if args==expected:return "direct"
     if args==expected+[b"-slb"]:
-        if name in ("e04","e05") and not P("/etc/traffic-slb/public-enabled").exists():
+        if not P("/etc/traffic-slb/public-enabled").exists():
             return "direct"
         return "slb"
     return "unknown"
