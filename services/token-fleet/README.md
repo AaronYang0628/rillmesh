@@ -275,12 +275,13 @@ retains the current weights, including any paused records.
   is readable by UID 65532. Test the decision engine with
   `python3 -IB -m unittest discover -s . -p test_auto_dns.py`.
 
-## Request-level balancing (yh and rxt public canaries)
+## Request-level balancing (five live fronts)
 
 Track grant cleanup and production acceptance in the
-[five-node checklist](TODO.md). The [e04 and e05 canaries](e05-public/README.md)
-are the two publicly enabled L7 fronts. Their direct bypasses are independent
-of DNS. Never run staging procedures or interrupt feeds on either serving front.
+[five-node checklist](TODO.md). All five [production fronts](e05-public/README.md)
+are enabled. Direct bypass is independent of DNS. Never run staging procedures
+or interrupt feeds on a serving front. For 47 use the [HAProxy procedure](primary-mode.md);
+the other four use their own SNI routers and local permit files.
 
 The account owning 47 is the designated management account, not a transit
 router. See the [cross-account handoff](peer-handoff.md) for the proposed
@@ -300,8 +301,9 @@ is separate from mesh membership; 47 is also an eligible worker.
 
 The five schedulers use private TCP 23445 and an individual feed per
 front. Each front can select its own edge and all four direct neighbors.
-Every direction rejected clients without a certificate. 47, 115 and 120
-still use direct public ingress; all five workers can receive e04 and e05 requests.
+Every direction rejected clients without a certificate. Each front passed
+two rounds of directed public HTTPS verification with a direct-bypass drill
+in between. Previously established TLS connections keep their route.
 All directions passed health, login UI, Helper and anonymous API/WebSocket
 authentication checks. Before promotion, the operator verified
 authenticated Responses SSE locally and via 115, plus an authenticated
@@ -377,7 +379,12 @@ The loopback acceptance script does not activate mesh routing: build
 here. It temporarily forwards three pinned SSH paths on minipc and only
 dispatches `GET /health`. This is not proof of direct ECS-to-ECS connectivity.
 
-### Operator acceptance on isolated fronts
+### Operator acceptance on isolated fronts only
+
+All five installed IDs are production-locked. The following historical
+examples require a separately isolated environment; never remove a lock
+or reuse a production feed to run them. Use the appropriate per-site
+`verify-ingress.py` and dispatch counters for current public checks.
 
 From this directory on `72602-minipc`, with the matching docs checkout at
 `~/Ops/docs`, use the fixed operator SSH aliases. The client pins the front
@@ -411,8 +418,8 @@ checks the actual one-worker weights, readiness and counter generation before
 sending, then verifies return to the full pool. The lock contains no secrets.
 Never delete a live lock file. Do not switch listeners during a probe.
 
-The current isolated scheduler release is `af637d36226662be1965799b28c310281cefbaf9304bc996fcdff5a5dff3976f`.
-Rollback per host with the adjacent `traffic-slb.before-5090540945fe`
+The current scheduler release is `af637d36226662be1965799b28c310281cefbaf9304bc996fcdff5a5dff3976f`.
+Only on isolated hosts, roll back with the adjacent `traffic-slb.before-5090540945fe`
 after verifying the full prior digest `5090540945fe4c974511120dc8d671715fe2c20a520b9dc7712b906f2e8e58f2`,
 confirming staging isolation and no active streams. Restart only the isolated
 unit, then verify all five ready labels on each front before proceeding.

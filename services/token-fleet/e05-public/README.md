@@ -1,19 +1,35 @@
-# Dedicated public scheduler canaries
+# Public Token scheduler ingress
 
-Only the dedicated direct unit handles public 80/443; the HTTP redirect stays
-on the same router. The e05 example below is scoped to `ecs-rxt-99`. For yh,
-use `ecs-yh-99` and replace `e05` with `e04` in unit, marker and directory names.
-Never install e05 files verbatim on e04. Generate the five target-specific
-files from `services/token-fleet/` using a new, private output directory:
+The e05 example below is scoped to `ecs-rxt-99`. Use the pinned alias and
+generate files per target; never install another host's bundle. Run from
+`services/token-fleet/` using a new private directory:
 
 ```sh
 python3 -IB expansion_public.py e04 "$NEW_DIRECTORY"
 bash -n "$NEW_DIRECTORY/traffic-slb-cert"
 ```
 
-The e04 release is `f91800147c2db6a2f7cafd03749540f9eeb3465d75f43573520260008f7422d4`,
-with a Linux five-minute TCP unacknowledged/zero-window write bound, not an
-SSE idle deadline. Its prior router is `e722d6c80b03f28354f82780e5f849041e9b588087e1a24e0e623efa0aeff322`,
+| Slot | Service prefix | Ingress | Maintenance |
+|---|---|---|---|
+| `e04` | `token-e04` | `-dedicated -slb` | `ecs-yh-99` |
+| `e05` | `token-e05` | `-dedicated -slb` | `ecs-rxt-99` |
+| `120` | `token-wrq` | `-dedicated -slb` | `ecs-wrq-99` |
+| `115` | `token-secondary` | `-direct-test -slb` | `ecs-lc-99` |
+| `47` | `token-p47` | shared HAProxy; no direct unit | `ecs-99`, see [primary procedure](../primary-mode.md) |
+
+Use slot IDs for feed, observer and minipc production markers, but service
+prefixes for edge units, certificate locations and binary paths.
+The `115` listener preserves experiment SNI and the existing guarded redirect
+to 19848/19849. Before and after switching verify both pinned certificates,
+the unmodified test service, and guard/redirect rules. Never apply dedicated
+80/443 arguments to this host. For `120` and `115`, the previous router SHA-256
+is `bc49c5a04564fd3a77bcf4a12b92dbc6a5f1ef7cf30900abca5db622c124991a` in
+`/etc/<service-prefix>/pre-public-f91800147c2d/` on its corresponding host.
+
+The e04, 120 and 115 release is `f91800147c2db6a2f7cafd03749540f9eeb3465d75f43573520260008f7422d4`,
+with a Linux five-minute TCP unacknowledged/zero-window write bound on
+dedicated listeners only, not an SSE idle deadline. The prior e04 router is
+`e722d6c80b03f28354f82780e5f849041e9b588087e1a24e0e623efa0aeff322`,
 backed up in `/etc/token-e04/pre-public-f91800147c2d/` on yh. The original
 rxt build and backup below remain independent.
 

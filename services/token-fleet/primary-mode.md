@@ -34,10 +34,32 @@ Traffic 在 `GET /traffic/dns.json` 中为所有已登录用户返回 `primary` 
 只读回验后再发面板。此操作本身不接入压缩、不修改 HAProxy。
 
 * `native`：尚无压缩后端，走原透传。`passthrough`：后端处于 MAINT。
-* `compressed`：后端 UP，精确 Token SNI 才走本机压缩。`fallback`：后端 DOWN，
+* `compressed`：本机压缩后端 UP；若请求调度也已启用，精确 Token SNI 优先走调度器。
+  `fallback`：本机压缩后端 DOWN，
   新连接回到原 Web 后端，检查恢复后可重新使用压缩。检测窗口内的失败请求不能重放。
 * 手动维护只通过已验证的运维会话执行。`primary_edge.py off` 无需验收文件；
   `on` 重新核对双回程、当前配置摘要和本机严格 TLS `/health`。两者只影响运行态。
+
+## 47 请求级调度与回退
+
+`primary_edge.schedule` 仅在已核对的压缩规则前增加 `token47_scheduler`，由
+`web_https` 检查 Token SNI。调度器与原压缩网关均健康时，客户端 TLS 原样转至
+`127.0.0.1:23443`。HAProxy 用独立连接检查 `23444/ready` 及 `23443` 的公信证书、
+主机名与 TLS 握手，检查失败退回本机压缩，原 Web 主备路径仍承担最终透传。
+`/traffic/dispatch.json` 用已核配置摘要和两个 HAProxy 后端的运行态判断调度状态。
+
+在 `72602-minipc` 用 `expansion_public.py 47 "$NEW_DIRECTORY"` 生成独立的
+`front.conf` 和续签检查单元；不要安装专属入口的 `direct.conf`。本机 `traffic-slb`
+通过 systemd 只读凭据加载 `token-p47` 的公信证书。仅对 47 做切换时不调整 DNS；
+先临时撤出 47 的执行权重并核实无跨机在途，再重启尚未接管公网的调度器。
+平滑重载前校验完整配置、所有六个前端、其他 SNI、两条 Web 回程和私有双回源。
+回读 Token 新连接、分配计数、直连回退、其他前端基线后再恢复执行权重。
+
+需要仅撤回请求调度时，通过已验证的 47 master socket 发送
+`@1 disable server token47_scheduler/front`，核对 `MAINT`、本机压缩 `UP` 及公网响应。
+恢复调度前检查证书、`/ready` 及各执行节点，再发送 `@1 enable server token47_scheduler/front`。
+运行态控制不跨配置重载；持久回退请核对后恢复 `/etc/token-primary/before-scheduler-eba68a32429d/`
+内的配置及对应验收摘要，先 `haproxy -c` 再平滑重载。勿覆盖后续其他站点的改动。
 
 ## 47 接入门槛
 
