@@ -1,0 +1,33 @@
+[Unit]
+Description=Read numeric Token dispatch counters for %i
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=0
+ConditionPathExists=/etc/traffic-slb/routes-%i.json
+
+[Service]
+Type=exec
+User=aaron
+Environment=HOME=/home/aaron
+ExecStart=/usr/bin/python3 -IB /home/aaron/Ops/ops-private/services/token-fleet/slb_observe.py %i
+Restart=on-failure
+RestartSec=12s
+TimeoutStopSec=8s
+NoNewPrivileges=yes
+PrivateDevices=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=-/run/uptime-traffic
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+CapabilityBoundingSet=
+UMask=0077
+TasksMax=12
+MemoryMax=64M
+LimitCORE=0
+
+[Install]
+WantedBy=multi-user.target
