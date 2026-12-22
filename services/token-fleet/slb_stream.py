@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import re
+import signal
 import socket
 import sys
 import time
@@ -36,7 +37,21 @@ def numbers(state, fleet, members, now, previous):
     return state["at"]
 
 
-def receive(stream, routes, destination, clock):
+def frame(stream, timeout=20):
+    # A half-open SSH channel may never deliver EOF. Bound a complete line,
+    # not each byte, so even a partial frame cannot hold the writer lock.
+    def expired(*_):
+        raise TimeoutError("telemetry stalled")
+    previous = signal.signal(signal.SIGALRM, expired)
+    try:
+        signal.setitimer(signal.ITIMER_REAL, timeout)
+        return stream.readline(8193)
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        signal.signal(signal.SIGALRM, previous)
+
+
+def receive(stream, routes, destination, clock, timeout=20):
     import fcntl
     import tempfile
     fleet, members = routes["fleet"], routes["members"]
@@ -48,7 +63,7 @@ def receive(stream, routes, destination, clock):
         previous = 0
         if destination.exists():
             previous = json.loads(destination.read_bytes(), object_pairs_hook=unique)["at"]
-        while line := stream.readline(8193):
+        while line := frame(stream, timeout):
             if len(line) > 8192 or not line.endswith(b"\n"):
                 raise ValueError("invalid frame")
             value = json.loads(line, object_pairs_hook=unique)
@@ -73,6 +88,23 @@ def narrow(state, routes, front):
     return {"fleet": state["fleet"], "at": state["at"], "nodes": {k: state["nodes"][k] for k in ids}}
 
 
+def enabled_nodes(inventory, folder, now):
+    # A collector error may replace status.json with an error-only document.
+    # Keep the channel alive but withdraw every worker until a valid read.
+    import slb
+    try:
+        status = slb.read(folder / "status.json")
+        if (status["error"] is None and status["fleet"] == inventory.revision
+                and status["weighted"] is True and status["ttl"] == 600
+                and type(status["observedAt"]) is int and -2000 <= now - status["observedAt"] <= 360000
+                and inventory.valid_weights(status["weights"]) and status["weights"] == status["shares"]
+                and status["enabled"] == {k: v > 0 for k, v in status["weights"].items()}):
+            return {k for k, v in status["enabled"].items() if v is True}
+    except (KeyError, OSError, TypeError, ValueError):
+        pass
+    return set()
+
+
 def send(policy_path, front=None):
     if socket.gethostname() != "72602-minipc" or os.getuid() == 0:
         raise RuntimeError("wrong sender")
@@ -83,16 +115,12 @@ def send(policy_path, front=None):
     while True:
         now = time.time_ns() // 1000000
         policy = slb.read(policy_path)
-        status = slb.read(folder / "status.json")
-        if (slb.load().revision != inventory.revision or status["fleet"] != inventory.revision or
-                status["error"] is not None or status["weighted"] is not True or status["ttl"] != 600 or
-                not -2000 <= now - status["observedAt"] <= 360000 or
-                not inventory.valid_weights(status["weights"]) or status["weights"] != status["shares"] or
-                status["enabled"] != {k: v > 0 for k, v in status["weights"].items()}):
-            raise ValueError("verify fleet and DNS before resuming")
+        if slb.load().revision != inventory.revision:
+            raise ValueError("verify fleet before resuming")
+        enabled = enabled_nodes(inventory, folder, now)
         state = slb.project(inventory, policy, folder, now, primary=front is not None and "47" in policy["weights"])
         for key, sample in state["nodes"].items():
-            if not status["enabled"][key]:
+            if key not in enabled:
                 sample["weight"] = 0
         if front is not None:
             if front not in inventory.ids:
@@ -116,4 +144,7 @@ if __name__ == "__main__":
         if os.getuid() == 0 or os.environ.get("SSH_ORIGINAL_COMMAND"):
             sys.exit("dedicated restricted receiver required")
         conf = json.loads(Path("/etc/traffic-slb/routes.json").read_bytes(), object_pairs_hook=unique)
-        receive(sys.stdin.buffer, conf, Path("/run/traffic-slb/state.json"), lambda: time.time_ns() // 1000000)
+        try:
+            receive(sys.stdin.buffer, conf, Path("/run/traffic-slb/state.json"), lambda: time.time_ns() // 1000000)
+        except (TimeoutError, BlockingIOError):
+            sys.exit("telemetry timeout or active writer")

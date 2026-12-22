@@ -1,6 +1,8 @@
 """Synthetic local inputs only. No cloud SDK, subprocess or network."""
 import json
 import io
+import os
+import fcntl
 from pathlib import Path
 import sys
 import tempfile
@@ -8,7 +10,7 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import slb
-from slb_stream import narrow, receive
+from slb_stream import enabled_nodes, narrow, receive
 
 
 class SLBProjection(unittest.TestCase):
@@ -87,6 +89,40 @@ class SLBProjection(unittest.TestCase):
             with self.assertRaises(ValueError):
                 push(bad)
             self.assertEqual(target.read_bytes(), raw)
+
+    def test_stalled_writer_releases_lock_without_replacing_state(self):
+        target = self.directory / "state.json"
+        routes = slb.routes(self.inventory, "120")
+        raw = json.dumps(self.result()).encode() + b"\n"
+        push = lambda stream: receive(stream, routes, target, lambda: self.now, timeout=0.1)
+        reader, writer = os.pipe()
+        with os.fdopen(reader, "rb") as stream, os.fdopen(writer, "wb") as out:
+            out.write(raw + b"{")
+            out.flush()
+            with self.assertRaises(TimeoutError):
+                push(stream)
+        self.assertEqual(target.read_bytes(), raw)
+        with (self.directory/"receiver.lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            with self.assertRaises(BlockingIOError):
+                push(io.BytesIO(raw))
+        with self.assertRaises(ValueError):
+            push(io.BytesIO(raw))
+        self.now += 1
+        push(io.BytesIO(json.dumps(self.result()).encode() + b"\n"))
+        self.assertEqual(json.loads(target.read_bytes())["at"], self.now)
+
+    def test_invalid_snapshot_withdraws_all_then_recovers(self):
+        weights = {k: 0 for k in self.inventory.ids}
+        weights["47"] = 100
+        ok = dict(fleet=self.inventory.revision, error=None, observedAt=self.now, ttl=600,
+                  weighted=True, weights=weights, shares=weights, enabled={k:v>0 for k,v in weights.items()})
+        path = self.directory / "status.json"
+        for bad in ({"error":"offline"}, None, {**ok, "observedAt":self.now-360001}, {**ok,"fleet":"bad"}):
+            slb.publish(path, bad)
+            self.assertFalse(enabled_nodes(self.inventory, self.directory, self.now))
+        slb.publish(path, ok)
+        self.assertEqual(enabled_nodes(self.inventory, self.directory, self.now), {"47"})
 
     def test_direct_peers_are_not_transitive(self):
         state = self.result()
