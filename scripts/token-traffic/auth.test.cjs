@@ -10,17 +10,63 @@ const nodeLimit = `/traffic/nodes/${"a".repeat(64)}/e04/limit`;
 
 function app(verify, operator) {
     const serve = handler(files, guard(verify, operator));
-    return async (url, method = "GET", headers = {}) => {
+    return async (url, method = "GET", headers = {}, body = "") => {
         const res = {
             headers: {},
             setHeader(k, v) { this.headers[k] = v; },
             writeHead(status, h) { this.status = status; Object.assign(this.headers, h); return this; },
             end(body) { this.body = body; },
         };
-        await serve({ url, method, headers }, res);
+        await serve({ url, method, headers, async *[Symbol.asyncIterator]() { yield body; } }, res);
         return res;
     };
 }
+
+test("standalone handoff binds a one-use ticket to the Kuma session and the fixed destination", async () => {
+    const request = app(() => true, () => true);
+    const host = "rillmesh.72602.space";
+    const kuma = { host: "uptime.72602.space" };
+    const session = await request("/traffic/session", "POST", { ...kuma, ...login });
+    kuma.cookie = session.headers["Set-Cookie"].split(";")[0];
+    const redirect = await request("/", "GET", { host });
+    assert.equal(redirect.headers.Location, origin + "/traffic/");
+    const page = await request("/traffic/", "GET", kuma);
+    assert.equal(page.status, 200);
+    assert.match(page.body, /action="https:\/\/rillmesh\.72602\.space\/handoff"/);
+    assert.ok(!page.body.includes("unit.test.fixture"));
+    const body = "code=" + page.body.match(/name="code" value="([0-9a-f]{64})"/)[1];
+    const post = { host, origin, "content-type": "application/x-www-form-urlencoded", "content-length": "69" };
+    assert.equal((await request("/handoff", "POST", { ...post, origin:"https://other.72602.space" }, body)).status, 403);
+    assert.equal((await request("/dispatch.json", "GET", { host, cookie:kuma.cookie })).status, 401);
+    const grant = await request("/handoff", "POST", post, body);
+    assert.equal(grant.status, 303);
+    assert.equal(grant.headers.Location, "/");
+    const cookie = grant.headers["Set-Cookie"].split(";")[0];
+    assert.notEqual(cookie, kuma.cookie);
+    assert.ok(!grant.headers["Set-Cookie"].includes("Domain="));
+    assert.equal((await request("/handoff", "POST", post, body)).status, 403);
+    assert.equal((await request("/", "GET", {host, cookie})).status, 200);
+    assert.equal((await request("/release.json", "GET", {host, cookie})).status, 200);
+    assert.equal((await request("/apply", "POST", {host, cookie, origin, "x-traffic-control":"1"})).status, 403);
+    assert.equal((await request("/apply", "POST", {host, cookie, origin:"https://" + host, "x-traffic-control":"1"})).status, 423);
+    await request("/traffic/session", "POST", {...kuma, origin, "x-traffic-session":"1"});
+    assert.equal((await request("/release.json", "GET", {host, cookie})).status, 401);
+});
+
+test("expired tickets, unrecognized hosts and anonymous standalone writes fail closed", async t => {
+    t.mock.timers.enable({ apis: ["Date"], now: 200000 });
+    const request = app(() => true, () => false);
+    const host = "rillmesh.72602.space";
+    assert.equal((await request("/", "GET", {host:"elsewhere.invalid"})).status, 421);
+    assert.equal((await request("/session", "POST", {...login,host})).status, 403);
+    assert.equal((await request("/members", "POST", {host})).status, 401);
+    const session = await request("/traffic/session", "POST", login);
+    const cookie = session.headers["Set-Cookie"].split(";")[0];
+    const page = await request("/traffic/lab/", "GET", {cookie});
+    const body = "code=" + page.body.match(/name="code" value="([0-9a-f]{64})"/)[1];
+    t.mock.timers.tick(31000);
+    assert.equal((await request("/handoff", "POST", {host, origin, "content-type":"application/x-www-form-urlencoded"}, body)).status, 403);
+});
 
 test("anonymous and unrecognized sessions never receive HTML, assets or DNS samples", async () => {
     const request = app(() => assert.fail("no Kuma login for ordinary GET"));

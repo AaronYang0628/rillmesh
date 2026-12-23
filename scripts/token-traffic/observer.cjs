@@ -7,7 +7,7 @@ const { createServer } = require("node:http");
 const { readFileSync } = require("node:fs");
 const path = require("node:path");
 const { performance } = require("node:perf_hooks");
-const { guard } = require("./auth.cjs");
+const { guard, isStandalone } = require("./auth.cjs");
 const { configuration, lastValidation } = require("./configuration.cjs");
 const { preflight, administer, installedNames, primaryRouting } = require("./control.cjs");
 const { load, incidents } = require("./load.cjs");
@@ -78,7 +78,13 @@ function handler(files, authorize = guard(), inventory = readFleet) {
         res.setHeader("Referrer-Policy", "no-referrer");
         res.setHeader("Content-Security-Policy",
             "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'");
-        const route = req.url.split("?")[0];
+        const path = req.url.split("?")[0];
+        const mesh = isStandalone(req);
+        if (mesh && ["/dashboard", "/lab", "/traffic", "/traffic/", "/traffic/lab/"].includes(path)) {
+            res.writeHead(302, { Location: path.includes("lab") ? "/lab/" : "/" }).end();
+            return;
+        }
+        const route = mesh ? "/traffic" + path : path;
         try {
             if (!await authorize(req, res, route)) return;
         } catch {

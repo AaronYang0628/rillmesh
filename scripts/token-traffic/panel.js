@@ -2,7 +2,7 @@
 
 (() => {
     const $ = id => document.getElementById(id);
-    const hosted = location.origin === "https://uptime.72602.space" && location.pathname === "/traffic/lab/";
+    const hosted = location.origin === "https://rillmesh.72602.space" && location.pathname === "/lab/";
     if (hosted) {
         $("back").hidden = false;
         document.querySelector("header .badge").textContent = "浏览器演练 · 全部为模拟数据";

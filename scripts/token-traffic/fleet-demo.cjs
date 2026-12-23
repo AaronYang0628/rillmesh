@@ -179,7 +179,7 @@ function page(count, check, withSlb = false) {
         () => `<meta http-equiv="Content-Security-Policy" content="${policy}"><style>${css}</style>`)
         .replace(/<script src="[^"]+" defer><\/script>/g, "")
         .replace('<section id="live"', () => (withSlb ? slbReport() : "") + '<section id="live"')
-        .replace('<a href="/dashboard">Uptime Kuma</a>', `${count} 节点模拟 · 无网络 · 刷新重置`)
+        .replace('<a href="https://uptime.72602.space/dashboard">Uptime Kuma</a>', `${count} 节点模拟 · 无网络 · 刷新重置`)
         .replaceAll("生产 · ", "演练 · ")
         .replaceAll("生产解析", "模拟解析").replaceAll("token.72602.space", "token.example.invalid")
         .replace("</body>", () => js.map(code => `<script>${code}</script>`).join("\n") + "</body>");

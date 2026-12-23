@@ -5,6 +5,8 @@ const { nodeRoute } = require("./fleet.cjs");
 const { randomBytes, createHash } = require("node:crypto");
 const { readFile } = require("node:fs/promises");
 const origin = "https://uptime.72602.space";
+const standalone = "https://rillmesh.72602.space";
+const isStandalone = req => ["rillmesh.72602.space", "rillmesh.72602.space:443"].includes(req.headers.host);
 const cookie = "__Host-uptime-traffic";
 const ttl = 300;
 const attributes = "Path=/; Secure; HttpOnly; SameSite=Strict";
@@ -48,15 +50,54 @@ async function isOperator(token) {
 
 function guard(verify = kumaLogin, operator = isOperator) {
     const sessions = new Map();
+    const tickets = new Map();
     let checking = 0;
     let attempts = [];
     return async (req, res, route) => {
         const now = Date.now();
         for (const [key, session] of sessions) if (session.until <= now) sessions.delete(key);
+        for (const [key, ticket] of tickets) if (ticket.until <= now) tickets.delete(key);
+        const mesh = isStandalone(req);
+        const audience = mesh ? standalone : origin;
+        if (!mesh && req.headers.host && !["uptime.72602.space", "uptime.72602.space:443"].includes(req.headers.host)) {
+            res.writeHead(421).end();
+            return false;
+        }
         const pair = (req.headers.cookie || "").split(/;\s*/).find(part => part.startsWith(cookie + "="));
-        const id = pair?.slice(cookie.length + 1);
+        const key = pair?.slice(cookie.length + 1);
+        const entry = sessions.get(key);
+        const id = entry?.audience === audience && (!mesh || sessions.has(entry.parent)) ? key : undefined;
+        // The browser submits a short-lived one-use code, never the Kuma JWT.
+        // Form POST keeps the code out of URLs, access logs and Referer headers.
+        if (mesh && route === "/traffic/handoff" && req.method === "POST") {
+            if (req.headers.origin !== origin || req.headers["content-type"] !== "application/x-www-form-urlencoded" ||
+                (req.headers["content-length"] !== undefined && req.headers["content-length"] !== "69")) {
+                res.writeHead(403).end();
+                return false;
+            }
+            let body = "";
+            for await (const chunk of req) {
+                body += chunk;
+                if (body.length > 69) break;
+            }
+            const code = /^code=([0-9a-f]{64})$/.exec(body)?.[1];
+            const ticket = tickets.get(code);
+            tickets.delete(code);
+            const parent = ticket && sessions.get(ticket.parent);
+            if (!parent || ticket.until <= Date.now() || parent.until <= Date.now()) {
+                res.writeHead(403).end();
+                return false;
+            }
+            const next = randomBytes(32).toString("hex");
+            sessions.delete(id);
+            sessions.set(next, { ...parent, audience, parent: ticket.parent });
+            const remaining = Math.ceil((parent.until - Date.now()) / 1000);
+            res.writeHead(303, { Location: ticket.destination,
+                "Set-Cookie": `${cookie}=${next}; ${attributes}; Max-Age=${remaining}` }).end();
+            return false;
+        }
         if (route === "/traffic/session" && req.method === "POST") {
-            if (req.headers.origin !== origin || req.headers["x-traffic-session"] !== "1") {
+            if (mesh || req.headers.origin !== origin || req.headers["x-traffic-session"] !== "1") {
                 res.writeHead(403).end();
                 return false;
             }
@@ -89,7 +130,7 @@ function guard(verify = kumaLogin, operator = isOperator) {
             }
             sessions.delete(id);
             const key = randomBytes(32).toString("hex");
-            sessions.set(key, { until: Date.now() + ttl * 1000, admin: await operator(auth[1]) === true });
+            sessions.set(key, { audience, until: Date.now() + ttl * 1000, admin: await operator(auth[1]) === true });
             res.writeHead(204, { "Set-Cookie": `${cookie}=${key}; ${attributes}; Max-Age=${ttl}` }).end();
             return false;
         }
@@ -104,7 +145,7 @@ function guard(verify = kumaLogin, operator = isOperator) {
                 res.writeHead(401).end();
                 return false;
             }
-            if (req.headers.origin !== origin || req.headers["x-traffic-control"] !== "1") {
+            if (req.headers.origin !== audience || req.headers["x-traffic-control"] !== "1") {
                 res.writeHead(403).end();
                 return false;
             }
@@ -115,12 +156,33 @@ function guard(verify = kumaLogin, operator = isOperator) {
             return false;
         }
         if (sessions.has(id)) {
+            if (!mesh && ["/traffic/", "/traffic/lab/"].includes(route)) {
+                if (req.method === "HEAD") {
+                    res.writeHead(200).end();
+                    return false;
+                }
+                if (tickets.size >= 128) {
+                    res.writeHead(429).end();
+                    return false;
+                }
+                const code = randomBytes(32).toString("hex");
+                const nonce = randomBytes(18).toString("base64");
+                tickets.set(code, { parent: id, until: now + 30000, destination: route === "/traffic/" ? "/" : "/lab/" });
+                res.writeHead(200, { "Content-Type": "text/html; charset=utf-8",
+                    "Content-Security-Policy": `default-src 'none'; script-src 'nonce-${nonce}'; form-action ${standalone}; base-uri 'none'; frame-ancestors 'none'`,
+                    "Referrer-Policy": "strict-origin" }).end(
+                    `<!doctype html><meta charset="utf-8"><title>RillMesh</title>` +
+                    `<form action="${standalone}/handoff" method="post"><input type="hidden" name="code" value="${code}">` +
+                    `<button>进入 RillMesh</button></form><script nonce="${nonce}">document.forms[0].submit()</script>`);
+                return false;
+            }
             req.trafficAdmin = sessions.get(id).admin === true;
             return true;
         }
         if (["/traffic", "/traffic/", "/traffic/lab", "/traffic/lab/"].includes(route)) {
             const goto = route.startsWith("/traffic/lab") ? "lab" : "dns";
-            res.writeHead(302, { Location: `/dashboard?traffic=${goto}` }).end();
+            res.writeHead(302, { Location: mesh ? `${origin}/traffic/${goto === "lab" ? "lab/" : ""}` :
+                `/dashboard?traffic=${goto}` }).end();
         } else {
             res.writeHead(401).end();
         }
@@ -128,4 +190,4 @@ function guard(verify = kumaLogin, operator = isOperator) {
     };
 }
 
-module.exports = { guard };
+module.exports = { guard, isStandalone };
