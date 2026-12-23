@@ -1,7 +1,7 @@
 #!/bin/bash
 set -euo pipefail
 umask 077
-ACME=/home/aaron/Ops/ops-private/services/token-secondary/acme
+ACME=$(cd -P -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 RUNTIME=/home/aaron/.local/state/token-secondary/acme
 STATE=$RUNTIME/state
 CURRENT_CERT=$STATE/current-cert.pem

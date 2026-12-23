@@ -9,7 +9,7 @@ ConditionPathExists=/etc/traffic-slb/routes-%i.json
 Type=exec
 User=aaron
 Environment=HOME=/home/aaron
-ExecStart=/usr/bin/python3 -IB /home/aaron/Ops/ops-private/services/token-fleet/slb_observe.py %i
+ExecStart=/usr/bin/python3 -IB /opt/rillmesh/current/services/token-fleet/slb_observe.py %i
 Restart=on-failure
 RestartSec=12s
 TimeoutStopSec=8s

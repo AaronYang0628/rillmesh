@@ -90,16 +90,16 @@ Run tests and validate the unit files before linking them:
 
 ```sh
 python3 -m unittest discover \
-  -s /home/aaron/Ops/ops-private/services/token-secondary/control/tests -v
+  -s /home/aaron/Ops/rillmesh/services/token-secondary/control/tests -v
 systemd-analyze verify \
-  /home/aaron/Ops/ops-private/services/token-secondary/control/token-secondary-control.socket \
-  /home/aaron/Ops/ops-private/services/token-secondary/control/token-secondary-control.service
+  /home/aaron/Ops/rillmesh/services/token-secondary/control/token-secondary-control.socket \
+  /home/aaron/Ops/rillmesh/services/token-secondary/control/token-secondary-control.service
 ```
 
-Install the reviewed units as root-owned files and enable socket activation:
+Only after [staging the host release](../../../docs/source-handoff.md), install the reviewed units as root-owned files and enable socket activation:
 
 ```sh
-base=/home/aaron/Ops/ops-private/services/token-secondary/control
+base=/opt/rillmesh/current/services/token-secondary/control
 sudo install -m 0644 "$base/token-secondary-control.socket" "$base/token-secondary-control.service" /etc/systemd/system/
 sudo systemctl daemon-reload
 sudo systemctl enable --now token-secondary-control.socket
@@ -128,7 +128,7 @@ The controller itself has no cloud access or DNS write path.
 
 ```sh
 python3 -m unittest discover \
-  -s /home/aaron/Ops/ops-private/services/token-secondary/control/tests -v
+  -s /home/aaron/Ops/rillmesh/services/token-secondary/control/tests -v
 ```
 
 Tests use temporary snapshots, SQLite replay state, and a mock backend. They do

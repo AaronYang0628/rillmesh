@@ -11,7 +11,7 @@ UMask=0022
 RuntimeDirectory=uptime-traffic
 RuntimeDirectoryMode=0755
 RuntimeDirectoryPreserve=yes
-ExecStart=/home/aaron/.local/venvs/alidns/bin/python /home/aaron/Ops/ops-private/services/uptime-traffic/status.py
+ExecStart=/home/aaron/.local/venvs/alidns/bin/python /opt/rillmesh/current/services/uptime-traffic/status.py
 Environment=PYTHONDONTWRITEBYTECODE=1
 StandardOutput=null
 StandardError=null

@@ -7,7 +7,7 @@ After=network-online.target
 Type=oneshot
 User=aaron
 Group=aaron
-WorkingDirectory=/home/aaron/Ops/ops-private/services/token-secondary/acme
+WorkingDirectory=/opt/rillmesh/current/services/token-secondary/acme
 Environment=HOME=/home/aaron
 Environment=HTTP_PROXY=http://192.168.0.25:17890
 Environment=HTTPS_PROXY=http://192.168.0.25:17890
@@ -15,7 +15,7 @@ Environment=http_proxy=http://192.168.0.25:17890
 Environment=https_proxy=http://192.168.0.25:17890
 Environment=PYTHONDONTWRITEBYTECODE=1
 UMask=0077
-ExecStart=/home/aaron/Ops/ops-private/services/token-secondary/acme/bin/issue-renew.sh
+ExecStart=/opt/rillmesh/current/services/token-secondary/acme/bin/issue-renew.sh
 TimeoutStartSec=30min
 NoNewPrivileges=true
 PrivateTmp=true

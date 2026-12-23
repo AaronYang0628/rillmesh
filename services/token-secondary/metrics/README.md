@@ -15,7 +15,7 @@ All access is read-only; no request or client metadata is collected. No new
 listening ports, keys or cluster permissions are required.
 
 ```bash
-cd /home/aaron/Ops/ops-private/services/token-secondary/metrics
+cd /opt/rillmesh/current/services/token-secondary/metrics
 sh ../check-alias
 dash -n sample.sh
 sudo systemd-analyze verify --man=no "$PWD/token-secondary-metrics.service"

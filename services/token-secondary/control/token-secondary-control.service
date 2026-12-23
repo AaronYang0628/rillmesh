@@ -12,7 +12,7 @@ RestartSec=1s
 TimeoutStopSec=10s
 
 # The process sees only its source and the existing sanitized observer snapshot.
-BindReadOnlyPaths=/home/aaron/Ops/ops-private/services/token-secondary/control:/opt/token-secondary-control
+BindReadOnlyPaths=/opt/rillmesh/current/services/token-secondary/control:/opt/token-secondary-control
 ReadOnlyPaths=/run/uptime-traffic
 ProtectSystem=strict
 ProtectHome=tmpfs

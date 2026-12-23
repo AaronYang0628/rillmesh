@@ -1,6 +1,6 @@
 # Token Traffic：网关监测与管理
 
-从[线上面板](https://uptime.72602.space/traffic/)查看五个公网入口的流量、并发、异常和跨机调度。登录复用 Uptime Kuma，面板有自己的 Node.js 后端。只改页面或接口时，直接看[部署](#部署)。首次安装 Kuma、Ingress 和主机依赖见[安装手册](https://ops.docs.72602.space/installation/monitor/uptimekuma/)。
+从[线上面板](https://uptime.72602.space/traffic/)查看五个公网入口的流量、并发、异常和跨机调度。登录复用 Uptime Kuma，面板有自己的 Node.js 后端。只改页面或接口时，直接看[部署](#部署)。本文中的私有仓库均指 RillMesh；Kuma、共享 Ingress 与 PVC 见[集群手册](https://ops.docs.72602.space/installation/monitor/uptimekuma/)。
 
 ## 从哪里开始
 
@@ -113,6 +113,21 @@ CHROMIUM="$(command -v chromium)" node --test scripts/token-traffic/*.test.cjs
 匿名打开面板会回到 `/dashboard` 登录；未认证的资源与 DNS 数据请求返回 401。导航脚本只向同源 `POST /traffic/session` 发送已有 Kuma 登录凭据。服务端经集群内 Kuma 的 `loginByToken` 校验成功后才签发独立的随机会话，不存储 Kuma 令牌。Cookie 使用 Secure、HttpOnly 和 SameSite=Strict，服务端会话仅驻留单副本内存，5 分钟失效；退出登录时请求撤销。不要给这些路由启用响应缓存、请求头或正文日志。
 
 ## 部署
+
+### 首次安装面板
+
+在 `72602-minipc` 使用已审核的 RillMesh 版本。先按[主机路径交接](../../docs/source-handoff.md)、[快照服务](../../services/uptime-traffic/README.md)及[预检服务](../../services/token-secondary/control/README.md)核对主机依赖。下列命令仅适用于已准备好 `monitor` namespace 的首次安装。现有面板按下一节升级。
+
+```bash
+test "$(hostname)" = 72602-minipc && test "$(kubectl config current-context)" = default || exit 1
+test -s /run/uptime-traffic/nodes.json && test -s /run/uptime-traffic/status.json || exit 1
+test -S /run/token-secondary-control/control.sock || exit 1
+kubectl -n monitor apply -k scripts/token-traffic/
+kubectl -n monitor apply -f manifests/uptimekuma/traffic.yaml
+kubectl -n monitor rollout status deployment/uptime-traffic --timeout=120s
+```
+
+Kuma 导航依赖这个 ConfigMap。按集群手册完成共享入口与 Kuma 安装后，执行下方匿名和登录验证。撤除面板时先移除共享 Ingress 中的 `/traffic` 路由和 Kuma 导航依赖，保留生产调度依赖的采集器和快照。
 
 多节点版本需要先配套升级主机清单、快照、预检、发布服务，详见私有仓库 `services/token-fleet/README.md`。清单缺失、版本不符或加载旧版发布服务时无法发布。发布页面本身不修改权重。
 

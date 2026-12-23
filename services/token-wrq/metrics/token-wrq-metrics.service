@@ -10,7 +10,7 @@ User=aaron
 Group=aaron
 UMask=0077
 Environment=HOME=/home/aaron
-ExecStart=/usr/bin/python3 -IB /home/aaron/Ops/ops-private/services/token-wrq/metrics/collect.py
+ExecStart=/usr/bin/python3 -IB /opt/rillmesh/current/services/token-wrq/metrics/collect.py
 RuntimeDirectory=uptime-traffic
 RuntimeDirectoryMode=0755
 RuntimeDirectoryPreserve=yes

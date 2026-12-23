@@ -1,17 +1,15 @@
 # Traffic fleet — production management plane
 
-The snapshot timer executes the production `ops-private` checkout directly, and the preview unit
-binds its control directory. Develop in a separate worktree. **Merging into the
-operational checkout is a deployment.** The management plane was deployed on
-2026-12-21. No test ratio is a deployment default. Read the current provider
-state at cutover. The L7 traffic path requires separate verification.
+Develop only in RillMesh. Read the [runtime handoff](../../docs/source-handoff.md)
+before applying any unit. The installed units still depend on the frozen
+legacy files; new templates use `/opt/rillmesh/current`. No test ratio is a
+deployment default. Read the provider state at cutover and verify L7 separately.
 
 ## Start here: which service owns the change?
 
 `token.72602.space` carries application traffic. `uptime.72602.space/traffic/`
 is a separate management application. Neither is served by the Hugo handbook.
-RillMesh contains the sources below. Production still references the original
-`~/Ops/ops-private` checkout on `72602-minipc` until a separate migration.
+RillMesh contains the sources below.
 
 | Task | Source and runtime | Verification / recovery |
 |---|---|---|

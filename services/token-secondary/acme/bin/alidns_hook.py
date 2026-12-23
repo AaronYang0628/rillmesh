@@ -30,7 +30,7 @@ def make_client():
     # Use the same guarded, in-process SDK loader as the read-only observer.
     # Do not export the credentials to the process environment or dig.
     import importlib.util
-    filename = Path('/home/aaron/Ops/ops-private/services/uptime-traffic/status.py')
+    filename = Path(__file__).resolve().parents[3] / 'uptime-traffic/status.py'
     spec = importlib.util.spec_from_file_location("snapshot_reader", filename)
     reader = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(reader)

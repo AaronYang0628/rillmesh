@@ -41,10 +41,10 @@ neither projection contains provider record IDs.
 
 ## Deploy
 
-The unit files remain in this directory and are linked into systemd:
+For a [staged host release](../../docs/source-handoff.md), the unit files remain in the release directory and are linked into systemd:
 
 ```sh
-base=/home/aaron/Ops/ops-private/services/uptime-traffic
+base=/opt/rillmesh/current/services/uptime-traffic
 sudo systemd-analyze verify \
   "$base/uptime-traffic-alidns-snapshot.service" \
   "$base/uptime-traffic-alidns-snapshot.timer"
@@ -67,8 +67,8 @@ systemctl show uptime-traffic-alidns-snapshot.service -p Result -p ExecMainStatu
 The observation Pod runs as UID/GID `65532`. The Uptime `traffic.yaml` manifest
 mounts the snapshot directory read-only so atomic replacements are visible.
 Never put credentials, provider responses, logs, or sockets in that directory.
-Before removing the timer restore the preceding observer manifest without that
-mount and confirm its availability.
+The production scheduler feed also depends on a fresh snapshot. Keep the timer
+active even if the dashboard is removed.
 
 ## Tests
 
@@ -77,7 +77,7 @@ Run isolated tests without live credentials or network access:
 ```sh
 PYTHONDONTWRITEBYTECODE=1 \
   /home/aaron/.local/venvs/alidns/bin/python -m unittest discover \
-  -s /home/aaron/Ops/ops-private/services/uptime-traffic/tests -v
+  -s /home/aaron/Ops/rillmesh/services/uptime-traffic/tests -v
 ```
 
 The tests cover rejection of incomplete sets, multiple weighted records, API failure,
@@ -86,16 +86,6 @@ atomic file permissions.
 
 ## Rollback
 
-```sh
-sudo systemctl disable --now uptime-traffic-alidns-snapshot.timer
-sudo systemctl stop uptime-traffic-alidns-snapshot.service
-sudo rm -f \
-  /etc/systemd/system/uptime-traffic-alidns-snapshot.timer \
-  /etc/systemd/system/uptime-traffic-alidns-snapshot.service \
-  /etc/systemd/system/timers.target.wants/uptime-traffic-alidns-snapshot.timer
-sudo systemctl daemon-reload
-sudo rm -f /run/uptime-traffic/status.json
-sudo rmdir /run/uptime-traffic
-```
-
-Retain the source directory for rollback and redeployment.
+Restore the previously verified collector and matching unit links under an
+approved change. Verify timer activation, matching fleet revision and renewed
+snapshot timestamps. Do not delete the runtime directory or interrupt feeds.

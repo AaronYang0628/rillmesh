@@ -14,6 +14,7 @@ RillMesh 用多台小带宽 ECS 分担 API 请求、压缩上传和流式回包�
 | 开发管理页面、API 和模拟数据 | [Traffic](scripts/token-traffic/README.md) · [Deployment 与 Service](manifests/uptimekuma/traffic.yaml) |
 | 节点管理、部署、网络和回退 | [运维总览](services/token-fleet/README.md) · [分机流程](services/token-fleet/e05-public/README.md) · [待验收事项](services/token-fleet/TODO.md) |
 | DNS、采集和历史节点模板 | [控制服务](services/token-secondary/control/README.md) · [DNS 快照](services/uptime-traffic/README.md) · [WRQ](services/token-wrq/README.md) |
+| 隔离压缩实验（独立 Go 模块） | [token-test](scripts/token-test/README.md)，仅使用实验身份与合成请求 |
 
 ## 本地开发
 
@@ -26,11 +27,15 @@ node scripts/token-traffic/fleet-demo.cjs 5 > /tmp/rillmesh-preview.html
 node --test scripts/token-traffic/*.test.cjs
 node --test tests/cli.test.cjs
 (cd scripts/token-gateway && go test -mod=readonly ./...)
+(cd scripts/token-test && go test -mod=readonly ./...)
 python3 -IB -m unittest discover -s services/token-fleet
 python3 -IB -m unittest discover -s services/token-secondary/control/tests
+python3 -IB -m unittest discover -s services/token-secondary/metrics
 python3 -IB -m unittest discover -s services/uptime-traffic/tests
 ```
 
 ## 代码与运行环境
 
-首次导入保留原目录结构和相关历史，来源为 `docs@d232798` 及 `ops-private@c36c210`。`token-secondary` 和 `token-wrq` 是历史服务前缀。生产主机仍有 systemd 单元直接引用原 `ops-private` 工作区；这些路径是现网安装约束。推送本仓库不会自动部署。共享 Kuma 主站、Ingress 与 PVC 仍由[集群手册](https://ops.docs.72602.space/installation/monitor/uptimekuma/)管理。
+RillMesh 是网关、面板、主机服务、部署模板及独立实验的唯一源码库。`token-secondary` 和 `token-wrq` 是历史服务前缀。共享 Kuma 主站、Ingress 与 PVC 仍由[集群手册](https://ops.docs.72602.space/installation/monitor/uptimekuma/)管理。
+
+**提交不等于部署。** 现网部分服务仍读取旧安装目录；新模板面向 `/opt/rillmesh/current`，尚未切换。操作前读[归仓与运行路径](docs/source-handoff.md)。

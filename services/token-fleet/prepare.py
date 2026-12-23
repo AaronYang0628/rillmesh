@@ -141,7 +141,7 @@ WantedBy=default.target
     replacements = {
         "ecs-wrq-99": alias, "120.55.74.105": node.address, old_host: hostname, old_pin: fingerprint,
         "wrq": slot, "WRQ": slot.upper(), "19851": str(origin), "19852": str(metrics), "19855": str(backup),
-        "/home/aaron/Ops/ops-private/services/token-wrq": f"/opt/{service}/candidate",
+        "/opt/rillmesh/current/services/token-wrq": f"/opt/{service}/candidate",
     }
     pattern = re.compile("|".join(re.escape(s) for s in sorted(replacements, key=len, reverse=True)))
     for side, names in {

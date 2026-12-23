@@ -8,8 +8,8 @@ Type=oneshot
 User=aaron
 Group=aaron
 Environment=HOME=/home/aaron
-WorkingDirectory=/home/aaron/Ops/ops-private/services/token-wrq
-ExecStart=/usr/bin/python3 -IB /home/aaron/Ops/ops-private/services/token-wrq/certificate.py
+WorkingDirectory=/opt/rillmesh/current/services/token-wrq
+ExecStart=/usr/bin/python3 -IB /opt/rillmesh/current/services/token-wrq/certificate.py
 UMask=0077
 TimeoutStartSec=20min
 LimitCORE=0

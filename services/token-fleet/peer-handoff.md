@@ -75,7 +75,7 @@ python3 -IB peer_card.py "$INVENTORY" 120 Accept "$PRIVATE/traffic-120.html" --o
 在核对两张完整路由表、确认没有其他路径冲突后，由维护代理从 `72602-minipc` 执行：
 
 ```bash
-/home/aaron/.local/venvs/alidns/bin/python -IB /home/aaron/Ops/ops-private/services/token-fleet/peer_dryrun.py --dry-run
+/home/aaron/.local/venvs/alidns/bin/python -IB /home/aaron/Ops/rillmesh/services/token-fleet/peer_dryrun.py --dry-run
 ```
 
 该命令先复用两端只读检查。若已存在目标主机路由或匹配的对等连接，停止并核实原有资源。仅对 115 再申请一次限于发起操作的短会话，核对其临时身份。发送前核对实际 HTTPS 表单中唯一的 `DryRun=true`，没有真实创建模式。只有阿里云明确返回 `DryRunOperation` 才算通过，不能据此认定接收端、路由或业务流量已就绪。遇到身份不匹配或不确定的结果，先核实状态，不重复提交。
@@ -116,7 +116,7 @@ rxt 或 115 增加授权。模板不创建对等连接或路由；操作完成�
 由 `72602-minipc` 上的维护代理操作。核对两端所有者、交换机所绑的表和 `members.json` 与本次批准清单一致，`APPROVED_SHA256` 必须来自事先核对过的清单。以下步骤分别执行，上一阶段两端回读不一致时停止。
 
 ```bash
-cd /home/aaron/Ops/ops-private/services/token-fleet
+cd /home/aaron/Ops/rillmesh/services/token-fleet
 py=/home/aaron/.local/venvs/alidns/bin/python
 "$py" -IB peer_connect.py --connect "$APPROVED_SHA256"
 "$py" -IB peer_routes.py --routes "$APPROVED_SHA256"
