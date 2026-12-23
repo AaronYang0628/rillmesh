@@ -17,11 +17,14 @@ RillMesh 用多台小带宽 ECS 分担 API 请求、压缩上传和流式回包�
 
 ## 本地开发
 
+在 `72602-minipc` 运行 `./rillmesh status` 查看集群快照，Agent 使用 `./rillmesh status --json`。见 [CLI 接口与发布设计](docs/cli.md)。
+
 从本仓库根目录执行。使用 Go 1.25+、Node.js 22 和 Python 3。浏览器预览使用五节点模拟数据，无需账号或线上网关。
 
 ```bash
 node scripts/token-traffic/fleet-demo.cjs 5 > /tmp/rillmesh-preview.html
 node --test scripts/token-traffic/*.test.cjs
+node --test tests/cli.test.cjs
 (cd scripts/token-gateway && go test -mod=readonly ./...)
 python3 -IB -m unittest discover -s services/token-fleet
 python3 -IB -m unittest discover -s services/token-secondary/control/tests
