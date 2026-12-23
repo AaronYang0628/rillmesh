@@ -1,5 +1,12 @@
 # Public Token scheduler ingress
 
+**Current release (2026-12-23):** all four SNI routers, including rxt, now
+run `f91800147c2db6a2f7cafd03749540f9eeb3465d75f43573520260008f7422d4`.
+Only the three dedicated routers enable the stalled-write guard. See the
+[production handoff](../../../docs/source-handoff.md) and [rollback order](../../../docs/cli.md).
+The rxt build and backups in the original onboarding steps below are historical;
+do not restore them as part of a normal activation.
+
 The e05 example below is scoped to `ecs-rxt-99`. Use the pinned alias and
 generate files per target; never install another host's bundle. Run from
 `services/token-fleet/` using a new private directory:
@@ -26,7 +33,7 @@ the unmodified test service, and guard/redirect rules. Never apply dedicated
 is `bc49c5a04564fd3a77bcf4a12b92dbc6a5f1ef7cf30900abca5db622c124991a` in
 `/etc/<service-prefix>/pre-public-f91800147c2d/` on its corresponding host.
 
-The e04, 120 and 115 release is `f91800147c2db6a2f7cafd03749540f9eeb3465d75f43573520260008f7422d4`,
+The e04, 120, 115 and e05 release is `f91800147c2db6a2f7cafd03749540f9eeb3465d75f43573520260008f7422d4`,
 with a Linux five-minute TCP unacknowledged/zero-window write bound on
 dedicated listeners only, not an SSE idle deadline. The prior e04 router is
 `e722d6c80b03f28354f82780e5f849041e9b588087e1a24e0e623efa0aeff322`,
