@@ -21,7 +21,7 @@ The output directory must not exist. It is a disposable, credential-free
 bundle with separate `edge/` and `minipc/` trees. No copied runtime state.
 The source templates come from the sibling `token-secondary/` tree and
 are checked for references to foreign targets. Regenerate after template
-updates. Build `token-gateway` and `token-direct` using the docs repository
+updates. Build `token-gateway` and `token-direct` using the RillMesh repository
 `scripts/token-gateway` source with `-mod=readonly -trimpath`; use the same
 gateway build on both ends and verify checksums. The dedicated router uses
 TCP 80/443 directly and does not install redirection or test listeners.

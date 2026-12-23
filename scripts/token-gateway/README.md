@@ -12,7 +12,7 @@ The panel does not proxy business traffic.
 | Restricted feed receiver | `cmd/traffic-feed` | Receives the scheduler state on 47; this is not the dashboard HTTP server |
 
 The five fronts are 47 (ay), 115, 120, e04 (yh) and e05 (rxt). These are
-systemd services, not part of the Traffic Pod. See `ops-private/services/token-fleet/`
+systemd services, not part of the Traffic Pod. See [services/token-fleet](../../services/token-fleet/README.md)
 for inventory and installation (`README.md`), per-host identity and bypass
 (`e05-public/README.md`), shared HAProxy (`primary-mode.md`) and acceptance
 gaps (`TODO.md`). Use the matching service prefix and independently verified
@@ -108,7 +108,7 @@ disposable local fixture: `RELAY_LOAD_TEST=1 GOMEMLIMIT=320MiB GOMAXPROCS=2 go t
 
 ## Single-client validation (no DNS change)
 
-Run from the docs repository root in an interactive terminal. The client makes
+Run from the RillMesh repository root in an interactive terminal. The client makes
 a direct TCP connection to the selected IP and uses `token.72602.space` for
 Host, SNI and strict TLS. On `72602-minipc` it also checks the installed
 115 or 120 leaf against that entry's local public certificate. It never follows

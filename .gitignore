@@ -1,0 +1,14 @@
+__pycache__/
+*.py[cod]
+node_modules/
+.venv/
+.env
+.env.*
+*.pem
+*.key
+*.p12
+/build/
+/dist/
+/scripts/token-gateway/token-gateway
+/scripts/token-gateway/traffic-slb
+/scripts/token-traffic/preview.html

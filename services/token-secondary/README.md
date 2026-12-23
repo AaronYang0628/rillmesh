@@ -24,7 +24,7 @@ private keys, production tokens, account data or certificate files.
 
 | Scope | Component |
 |---|---|
-| Both hosts | `/opt/token-secondary/candidate/token-gateway`, built from `scripts/token-gateway/` in docs |
+| Both hosts | `/opt/token-secondary/candidate/token-gateway`, built from `scripts/token-gateway/` in RillMesh |
 | minipc | `token-secondary-origin.service`, loopback mTLS `19841`, counters `19842`; fixed private ingress HTTPS IP with the exact public SNI |
 | minipc user manager | `token-secondary-link@19841` and `token-secondary-link@19845` use independent SSH connections and keys. Both share the same Internet path and SSH daemon; they do not provide independent carrier redundancy. |
 | candidate | Restricted SSH user `token-secondary`, root-managed authorization file under `/var/lib/token-secondary-login/.ssh`, no login shell. Each key is restricted to a single loopback return listener. |

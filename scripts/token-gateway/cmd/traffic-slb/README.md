@@ -2,7 +2,7 @@
 
 All five public fronts use this scheduler. [Gateway components](../../README.md)
 run as systemd services; the [Traffic dashboard](../../../token-traffic/README.md)
-is a separate k3s workload. Use `ops-private/services/token-fleet/` for deployment.
+is a separate k3s workload. Use [the fleet runbook](../../../../services/token-fleet/README.md) for deployment.
 The local tests below must not target any serving front or interrupt its feed.
 
 The resolver chooses a **front**. The front terminates HTTPS and chooses a

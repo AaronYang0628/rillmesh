@@ -1,6 +1,6 @@
 # Token Traffic：网关监测与管理
 
-从[线上面板](https://uptime.72602.space/traffic/)查看五个公网入口的流量、并发、异常和跨机调度。登录复用 Uptime Kuma，面板有自己的 Node.js 后端。只改页面或接口时，直接看[部署](#部署)。首次安装 Kuma、Ingress 和主机依赖见[安装手册](../../content/Installation/Monitor/UptimeKuma/_index.md)。
+从[线上面板](https://uptime.72602.space/traffic/)查看五个公网入口的流量、并发、异常和跨机调度。登录复用 Uptime Kuma，面板有自己的 Node.js 后端。只改页面或接口时，直接看[部署](#部署)。首次安装 Kuma、Ingress 和主机依赖见[安装手册](https://ops.docs.72602.space/installation/monitor/uptimekuma/)。
 
 ## 从哪里开始
 
@@ -118,7 +118,7 @@ CHROMIUM="$(command -v chromium)" node --test scripts/token-traffic/*.test.cjs
 
 ### 仅更新面板前端或 Node.js 后端
 
-在 `72602-minipc` 的 `docs` 仓库根目录执行。这里用 `kubectl` 手工发布，推送 Git 或发布 `ops-docs` 不会更新面板。[traffic.yaml](../../manifests/uptimekuma/traffic.yaml) 固定 Pod 在该主机，复用 Kuma 镜像中的 Node.js 和 `socket.io-client`，以 UID `65532` 执行 `node /opt/traffic/observer.cjs`。代码来自只读挂载的同名 ConfigMap，不需要单独构建前端或镜像。新增运行时文件必须在 [kustomization.yaml](kustomization.yaml) 列出。
+在 `72602-minipc` 的 `rillmesh` 仓库根目录执行。这里用 `kubectl` 手工发布，推送 Git 或发布 `ops-docs` 不会更新面板。[traffic.yaml](../../manifests/uptimekuma/traffic.yaml) 固定 Pod 在该主机，复用 Kuma 镜像中的 Node.js 和 `socket.io-client`，以 UID `65532` 执行 `node /opt/traffic/observer.cjs`。代码来自只读挂载的同名 ConfigMap，不需要单独构建前端或镜像。新增运行时文件必须在 [kustomization.yaml](kustomization.yaml) 列出。
 
 1. 确认环境、运行测试，核对差异。`kubectl diff` 返回 `1` 表示有差异，超过 `1` 是执行失败。记录与线上内容相符的旧提交以备回退。
 

@@ -27,7 +27,7 @@ sys.path.insert(0, str(HERE))
 import slb_stage as stage
 import slb_trial
 
-sys.path.insert(0, str(Path.home() / "Ops/docs/scripts/token-gateway"))
+sys.path.insert(0, str(HERE.parents[1] / "scripts/token-gateway"))
 import probe
 
 

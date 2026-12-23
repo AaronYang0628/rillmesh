@@ -1,6 +1,6 @@
 # Traffic fleet — production management plane
 
-The snapshot timer executes the private checkout directly, and the preview unit
+The snapshot timer executes the production `ops-private` checkout directly, and the preview unit
 binds its control directory. Develop in a separate worktree. **Merging into the
 operational checkout is a deployment.** The management plane was deployed on
 2026-12-21. No test ratio is a deployment default. Read the current provider
@@ -10,14 +10,15 @@ state at cutover. The L7 traffic path requires separate verification.
 
 `token.72602.space` carries application traffic. `uptime.72602.space/traffic/`
 is a separate management application. Neither is served by the Hugo handbook.
-The two checkouts on `72602-minipc` are `~/Ops/docs` and `~/Ops/ops-private`.
+RillMesh contains the sources below. Production still references the original
+`~/Ops/ops-private` checkout on `72602-minipc` until a separate migration.
 
 | Task | Source and runtime | Verification / recovery |
 |---|---|---|
-| Change the dashboard or its API | `docs/scripts/token-traffic/README.md` and `docs/manifests/uptimekuma/traffic.yaml`. Kustomize packages the browser assets and the Node.js `observer.cjs` server. Manually applied to `monitor/uptime-traffic` on minipc. | Compare the ConfigMap, restart the dashboard, check Kuma login and `/traffic/dispatch.json`. Restore the old ConfigMap **and** restart to roll back. |
+| Change the dashboard or its API | [Traffic](../../scripts/token-traffic/README.md) and [traffic.yaml](../../manifests/uptimekuma/traffic.yaml). Kustomize packages the browser assets and the Node.js `observer.cjs` server. Manually applied to `monitor/uptime-traffic` on minipc. | Compare the ConfigMap, restart the dashboard, check Kuma login and `/traffic/dispatch.json`. Restore the old ConfigMap **and** restart to roll back. |
 | Diagnose missing data | [AliDNS snapshot](../uptime-traffic/README.md), per-node load collectors and [SLB observers](#read-only-request-monitoring) on minipc write `/run/uptime-traffic/`. | Check file age and inventory revision. A missing sample is unknown. `traffic-slb-feed@` supplies **live dispatch** and must stay running. |
 | Diagnose an admin operation | `../token-secondary/control/` and the member, limit and automatic DNS services expose separate sockets in `/run/token-secondary-control/`. | Check the operator session, socket unit, installed inventory and readback. Never retry an ambiguous write before checking its result. |
-| Change request handling | `docs/scripts/token-gateway/` builds the Go binaries. ECS runs the SNI router or HAProxy, scheduler and edge. The matching origin and return links run on minipc. | Read the [five-front procedure](e05-public/README.md), [47 exceptions](primary-mode.md) and [acceptance gaps](TODO.md). Verify new-connection bypass, worker drain and existing streams separately. |
+| Change request handling | [Gateway](../../scripts/token-gateway/README.md) builds the Go binaries. ECS runs the SNI router or HAProxy, scheduler and edge. The matching origin and return links run on minipc. | Read the [five-front procedure](e05-public/README.md), [47 exceptions](primary-mode.md) and [acceptance gaps](TODO.md). Verify new-connection bypass, worker drain and existing streams separately. |
 
 Start with these read-only checks on minipc. They do not run staging probes:
 
@@ -188,7 +189,7 @@ python3 -IB -W error -m unittest discover -s services/token-fleet -q
 
 The controller suite renders seven staged bundles, checks their scripts and
 checksums, and tests fake provider transactions at every size from 3 to 10.
-Use the corresponding docs checkout's `scripts/token-traffic/README.md` for
+Use this repository's `scripts/token-traffic/README.md` for
 browser tests and standalone HTML demos. No installed writer or cloud key
 is needed for these tests.
 
@@ -333,7 +334,7 @@ WebSocket upgrade and Ping/Pong via 115. See the [acceptance checklist](TODO.md)
 for remaining business and public failover checks.
 
 `slb.py` reads local numeric fixtures and renders two inputs for the separate
-`scripts/token-gateway/cmd/traffic-slb` binary in the docs repository. No
+`scripts/token-gateway/cmd/traffic-slb` binary in this repository. No
 listener, SSH, credentials, AliDNS, installer or timer is involved. Use a
 private scratch directory, not the live runtime or installed checkout.
 
@@ -408,8 +409,8 @@ examples require a separately isolated environment; never remove a lock
 or reuse a production feed to run them. Use the appropriate per-site
 `verify-ingress.py` and dispatch counters for current public checks.
 
-From this directory on `72602-minipc`, with the matching docs checkout at
-`~/Ops/docs`, use the fixed operator SSH aliases. The client pins the front
+From this directory on `72602-minipc`, use the fixed operator SSH aliases.
+The client uses `scripts/token-gateway/probe.py` in this checkout and pins the front
 certificate via the management channel, uses TLS 1.3 over an SSH socket pair
 to the loopback scheduler, and never binds a listening port. The uncredentialed
 default performs one health check. `--ws` and `--call` require a trusted

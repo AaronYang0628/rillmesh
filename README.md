@@ -1,0 +1,33 @@
+# RillMesh
+
+RillMesh 用多台小带宽 ECS 分担 API 请求、压缩上传和流式回包。目标是在现有预算下稳定服务约 50 位用户。当前使用杭州阿里云的 5 台 ECS，每台约 5 位用户是运营观察，不能直接换算为并发上限或容量承诺。
+
+## 请求怎么走
+
+`token.72602.space` → DNS 选择公网入口 → 本机调度器按请求选择本机或私网执行节点 → 压缩网关 → 配对的 minipc 回源服务 → 业务 Ingress。响应仍经原入口返回，调度不能把多条公网带宽合并给单条连接。
+
+`uptime.72602.space/traffic/` 是独立管理页面。Node.js 后端复用 Kuma 登录，读取主机快照，通过受限 Unix socket 调用管理服务。页面不代理业务请求。
+
+| 任务 | 从这里开始 |
+|---|---|
+| 修改转发、压缩和并发限制 | [Go 网关](scripts/token-gateway/README.md) · [请求调度器](scripts/token-gateway/cmd/traffic-slb/README.md) |
+| 开发管理页面、API 和模拟数据 | [Traffic](scripts/token-traffic/README.md) · [Deployment 与 Service](manifests/uptimekuma/traffic.yaml) |
+| 节点管理、部署、网络和回退 | [运维总览](services/token-fleet/README.md) · [分机流程](services/token-fleet/e05-public/README.md) · [待验收事项](services/token-fleet/TODO.md) |
+| DNS、采集和历史节点模板 | [控制服务](services/token-secondary/control/README.md) · [DNS 快照](services/uptime-traffic/README.md) · [WRQ](services/token-wrq/README.md) |
+
+## 本地开发
+
+从本仓库根目录执行。使用 Go 1.25+、Node.js 22 和 Python 3。浏览器预览使用五节点模拟数据，无需账号或线上网关。
+
+```bash
+node scripts/token-traffic/fleet-demo.cjs 5 > /tmp/rillmesh-preview.html
+node --test scripts/token-traffic/*.test.cjs
+(cd scripts/token-gateway && go test -mod=readonly ./...)
+python3 -IB -m unittest discover -s services/token-fleet
+python3 -IB -m unittest discover -s services/token-secondary/control/tests
+python3 -IB -m unittest discover -s services/uptime-traffic/tests
+```
+
+## 代码与运行环境
+
+首次导入保留原目录结构和相关历史，来源为 `docs@d232798` 及 `ops-private@c36c210`。`token-secondary` 和 `token-wrq` 是历史服务前缀。生产主机仍有 systemd 单元直接引用原 `ops-private` 工作区；这些路径是现网安装约束。推送本仓库不会自动部署。共享 Kuma 主站、Ingress 与 PVC 仍由[集群手册](https://ops.docs.72602.space/installation/monitor/uptimekuma/)管理。
