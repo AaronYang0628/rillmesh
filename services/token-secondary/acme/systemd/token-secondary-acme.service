@@ -1,0 +1,31 @@
+[Unit]
+Description=Renew the token-secondary production candidate certificate
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=aaron
+Group=aaron
+WorkingDirectory=/home/aaron/Ops/ops-private/services/token-secondary/acme
+Environment=HOME=/home/aaron
+Environment=HTTP_PROXY=http://192.168.0.25:17890
+Environment=HTTPS_PROXY=http://192.168.0.25:17890
+Environment=http_proxy=http://192.168.0.25:17890
+Environment=https_proxy=http://192.168.0.25:17890
+Environment=PYTHONDONTWRITEBYTECODE=1
+UMask=0077
+ExecStart=/home/aaron/Ops/ops-private/services/token-secondary/acme/bin/issue-renew.sh
+TimeoutStartSec=30min
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=/home/aaron/.local/state/token-secondary/acme
+ReadOnlyPaths=/home/aaron/.aliyun-keys /home/aaron/.local/venvs/alidns
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+LockPersonality=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true

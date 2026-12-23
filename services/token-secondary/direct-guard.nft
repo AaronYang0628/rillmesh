@@ -1,0 +1,8 @@
+table ip token_secondary_direct {
+  chain direct_input {
+    type filter hook input priority -6; policy accept;
+    iifname "eth0" tcp dport 19848 ct status dnat ct original proto-dst 443 accept
+    iifname "eth0" tcp dport 19849 ct status dnat ct original proto-dst 80 accept
+    tcp dport { 19848, 19849 } drop
+  }
+}

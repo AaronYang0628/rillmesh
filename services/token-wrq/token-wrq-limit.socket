@@ -1,0 +1,10 @@
+[Unit]
+Description=WRQ-only Uptime concurrency control
+
+[Socket]
+ListenStream=/run/token-secondary-control/limit-wrq.sock
+Service=token-wrq-origin.service
+SocketMode=0600
+DirectoryMode=0755
+ExecStartPost=/usr/bin/setfacl -m u:65532:rw /run/token-secondary-control/limit-wrq.sock
+RemoveOnStop=yes

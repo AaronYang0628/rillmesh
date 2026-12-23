@@ -1,0 +1,15 @@
+[Unit]
+Description=Token secondary restricted rollout control socket
+
+[Socket]
+ListenStream=/run/token-secondary-control/rollout.sock
+SocketUser=root
+SocketGroup=root
+SocketMode=0600
+ExecStartPost=/usr/bin/setfacl -m u:65532:rw /run/token-secondary-control/rollout.sock
+DirectoryMode=0755
+RemoveOnStop=yes
+Service=token-secondary-rollout.service
+
+[Install]
+WantedBy=sockets.target

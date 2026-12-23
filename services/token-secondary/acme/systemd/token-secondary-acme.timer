@@ -1,0 +1,12 @@
+[Unit]
+Description=Daily token-secondary certificate renewal check
+
+[Timer]
+OnCalendar=daily
+RandomizedDelaySec=1h
+AccuracySec=1min
+Persistent=true
+Unit=token-secondary-acme.service
+
+[Install]
+WantedBy=timers.target

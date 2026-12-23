@@ -1,0 +1,15 @@
+[Unit]
+Description=Local locked control socket for token secondary preview
+
+[Socket]
+ListenStream=/run/token-secondary-control/control.sock
+Accept=no
+SocketUser=root
+SocketGroup=root
+SocketMode=0600
+ExecStartPost=/usr/bin/setfacl -m u:65532:rw /run/token-secondary-control/control.sock
+DirectoryMode=0755
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target

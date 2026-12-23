@@ -1,0 +1,9 @@
+/config/
+/work/
+/logs/
+/state/
+/venv/
+*.pem
+*.key
+*.csr
+__pycache__/

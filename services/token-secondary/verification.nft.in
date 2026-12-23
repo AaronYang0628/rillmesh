@@ -1,0 +1,13 @@
+table ip token_secondary_candidate {
+  chain validation_prerouting {
+    type nat hook prerouting priority -105; policy accept;
+    iifname "eth0" ip saddr @VALIDATOR@ tcp dport 443 redirect to :19846
+    iifname "eth0" ip saddr @VALIDATOR@ tcp dport 80 redirect to :19847
+  }
+  chain validation_input {
+    type filter hook input priority -5; policy accept;
+    tcp dport 19846 ip saddr @VALIDATOR@ ct original proto-dst 443 accept
+    tcp dport 19847 ip saddr @VALIDATOR@ ct original proto-dst 80 accept
+    tcp dport { 19846, 19847 } drop
+  }
+}
