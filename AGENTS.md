@@ -1,5 +1,6 @@
 # RillMesh 接手说明
 
+- **只做页面视觉优化时**，先读 [UI 交接指南](docs/ui-handoff.md)，用 `fleet-demo.cjs` 离线预览。范围是布局、样式与可读性，保留全部交互和数据语义；无需调用运维 CLI 或连接生产。
 - 运维优先使用[CLI](docs/cli.md)。在 `72602-minipc` 从仓库根目录执行 `./rillmesh status --json` 和 `./rillmesh release status --host --json`，核对退出码、`schemaVersion`、`drift` 和 `preHandoffProcesses`。数据缺失时不得推断节点空闲。`release status --all` 只读查询运行摘要。主机接管已执行，不要重复发布、重启推送或将主机回执当作 ECS 升级完成。
 - 先读根目录 README 和对应组件的操作手册。`scripts/` 是网关和面板源码，`services/` 是主机服务及部署工具，`manifests/` 是面板工作负载。
 - 所有实现只在本仓库维护。先读[归仓记录](docs/source-handoff.md)：原安装目录保留给存量进程及回退，禁止清理、覆盖或链接到开发工作树。`/opt/rillmesh/current` 仅指向固定发布目录。

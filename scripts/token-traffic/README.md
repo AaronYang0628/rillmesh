@@ -1,5 +1,7 @@
 # RillMesh · 网关集群
 
+仅做视觉改版请先读 [UI 交接指南](../../docs/ui-handoff.md)，从 `observe.html` 和 `panel.css` 开始，用五节点离线预览验收。
+
 从[线上面板](https://rillmesh.72602.space/)查看五个公网入口的流量、并发、异常和跨机调度。独立 Ingress 和 Node.js 后端复用 Uptime Kuma 登录。只改页面或接口时，直接看[部署](#部署)。本文中的私有仓库均指 RillMesh；Kuma 及登录交接路由见[集群手册](https://ops.docs.72602.space/installation/monitor/uptimekuma/)。
 
 ## 从哪里开始

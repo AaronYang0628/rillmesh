@@ -10,6 +10,7 @@ RillMesh 用多台小带宽 ECS 分担 API 请求、压缩上传和流式回包�
 
 | 任务 | 从这里开始 |
 |---|---|
+| 仅优化现有页面外观，不加功能 | [给前端 Agent 的交接指南：离线预览、修改边界与验收](docs/ui-handoff.md) |
 | 修改转发、压缩和并发限制 | [Go 网关](scripts/token-gateway/README.md) · [请求调度器](scripts/token-gateway/cmd/traffic-slb/README.md) |
 | 开发管理页面、API 和模拟数据 | [Traffic](scripts/token-traffic/README.md) · [Deployment 与 Service](manifests/uptimekuma/traffic.yaml) · [独立 Ingress](manifests/uptimekuma/rillmesh-ingress.yaml) |
 | 节点管理、部署、网络和回退 | [运维总览](services/token-fleet/README.md) · [分机流程](services/token-fleet/e05-public/README.md) · [待验收事项](services/token-fleet/TODO.md) |
