@@ -35,7 +35,8 @@ const releasePanel = (() => {
             el("host").textContent = data.host ?
                 `演练前主机检查 · ${data.host.loaded} 个服务实例已加载新配置，${data.host.prior} 个进程仍沿用切换前的实例。` :
                 "本次回执无主机配置快照。";
-            el("time").textContent = `最近全池演练 · ${new Date(data.at).toLocaleString("zh-CN", {hour12:false})} · 仅代表当时状态`;
+            const stamp = value => new Date(value).toLocaleString("zh-CN", {hour12:false});
+            el("time").textContent = `全池演练：${stamp(data.at)} · 运行版本核验：${stamp(data.auditAt ?? data.at)}（快照）`;
             el("list").replaceChildren(...rows.map(n => {
                 const row = document.createElement("div");
                 row.className = "release-row";

@@ -1,24 +1,25 @@
 # RillMesh · 网关集群
 
-从[线上面板](https://uptime.72602.space/traffic/)查看五个公网入口的流量、并发、异常和跨机调度。登录复用 Uptime Kuma，面板有自己的 Node.js 后端。只改页面或接口时，直接看[部署](#部署)。本文中的私有仓库均指 RillMesh；Kuma、共享 Ingress 与 PVC 见[集群手册](https://ops.docs.72602.space/installation/monitor/uptimekuma/)。
+从[线上面板](https://rillmesh.72602.space/)查看五个公网入口的流量、并发、异常和跨机调度。独立 Ingress 和 Node.js 后端复用 Uptime Kuma 登录。只改页面或接口时，直接看[部署](#部署)。本文中的私有仓库均指 RillMesh；Kuma 及登录交接路由见[集群手册](https://ops.docs.72602.space/installation/monitor/uptimekuma/)。
 
 ## 从哪里开始
 
 四个独立视图保留原有链接。`#dispatch` 默认按请求数对比入口与执行分布，另有压缩上传、矩阵与异常。`#live` 查看负载、并发与节点管理。`#releases` 显示最近一次全池演练回执。`#allocation-control` 集中管理 DNS。旧的单次访问验收和逐分钟解析流水不再占用面板。
 
-`GET /traffic/release.json` 仅对已登录会话开放。后端从原只读快照目录读取 `rillmesh-release.json`，核对清单、阶段及全量节点，过滤进程号和原始摘要。超过 24 小时标记历史；数据缺失、清单变化或回执有误展示未知。运行版本比对与演练结果属于采样当时，不代表实时部署。分发入口仅在[运维 CLI](../../docs/cli.md)，面板没有远程执行权限。
+`GET /release.json` 仅对已登录会话开放。后端从只读快照目录读取 `rillmesh-release.json`，核对清单、阶段及全量节点，过滤进程号和原始摘要。超过 24 小时标记历史；数据缺失、清单变化或回执有误展示未知。更新的 `rillmesh-versions.json` 仅在清单、目标版本相同时用于展示运行差异。两种快照独立计时。分发入口仅在[运维 CLI](../../docs/cli.md)，面板没有远程执行权限。
 
 ```text
 业务请求：token.72602.space → DNS 选择 ECS 入口 → 本机 traffic-slb 按请求选执行节点
           → 本机或私网对端的 Go 压缩网关 → 配对的 minipc 回源服务 → 业务 Ingress
 
-管理请求：uptime.72602.space → 共享 Ingress
-          ├─ /          → uptime-kuma:3001（登录、监控项、导航）
-          └─ /traffic/  → uptime-traffic:8080（HTML、JS、JSON API）
+管理请求：rillmesh.72602.space → 独立 Ingress rillmesh
+          └─ /          → uptime-traffic:8080（HTML、JS、JSON API）
                            ├─ Kuma loginByToken → 短时会话
                            ├─ /run/uptime-traffic/ → 只读采集快照
                            └─ /run/token-secondary-control/ → 主机 Unix socket
 ```
+
+新域名使用根路径。下文 `/traffic/...` 是旧域名及服务内部的路由名；例如面板请求 `https://rillmesh.72602.space/dispatch.json`。登录会话只在 Kuma 同源 `POST /traffic/session` 建立，再通过单次交接绑定到新域名。
 
 | 要查什么 | 先读哪里 | 在哪里运行 |
 |---|---|---|
@@ -102,7 +103,7 @@ CHROMIUM="$(command -v chromium)" node --test scripts/token-traffic/*.test.cjs
 
 ## 灰度异常记录
 
-登录后打开 [异常记录](https://uptime.72602.space/traffic/#failures)，或在压缩节点页签顶部展开同名列表。按北京时间显示约 10 秒区间的结束时间，支持筛选两端转发错误、解压校验错误、并发拒绝、上游 5xx 或采样缺口。两端的错误可能对应同一请求，不能相加推算受影响的请求数；同期完成的压缩量也不能证明报错请求经过压缩。网关尚未单独计数入口编码中断、超时或客户端取消。
+登录后打开 [异常记录](https://rillmesh.72602.space/#failures)，或在压缩节点页签顶部展开同名列表。按北京时间显示约 10 秒区间的结束时间，支持筛选两端转发错误、解压校验错误、并发拒绝、上游 5xx 或采样缺口。两端的错误可能对应同一请求，不能相加推算受影响的请求数；同期完成的压缩量也不能证明报错请求经过压缩。网关尚未单独计数入口编码中断、超时或客户端取消。
 
 `GET /traffic/incidents.json` 向已登录会话返回固定数字字段，只有指定的 Kuma 管理员可见附加的 Ingress 候选信息。记录最多保留 24 小时，以实际覆盖时间为准；采集器重启时从 `/run` 恢复，主机重启后重新累计。过期快照标明仅供历史查看。采集缺失不作零次计算，记录不含请求内容、IP、凭据或错误原文。
 
@@ -114,7 +115,7 @@ CHROMIUM="$(command -v chromium)" node --test scripts/token-traffic/*.test.cjs
 
 ## 鉴权
 
-匿名打开面板会回到 `/dashboard` 登录；未认证的资源与 DNS 数据请求返回 401。导航脚本只向同源 `POST /traffic/session` 发送已有 Kuma 登录凭据。服务端经集群内 Kuma 的 `loginByToken` 校验成功后才签发独立的随机会话，不存储 Kuma 令牌。Cookie 使用 Secure、HttpOnly 和 SameSite=Strict，服务端会话仅驻留单副本内存，5 分钟失效；退出登录时请求撤销。不要给这些路由启用响应缓存、请求头或正文日志。
+匿名打开面板经 `uptime.72602.space/traffic/` 进入 Kuma `/dashboard`。已有 Kuma 会话由 `loginByToken` 验证，服务端不存储 JWT。旧入口只向固定的 `https://rillmesh.72602.space/handoff` 提交有效期 30 秒的单次表单码，新域会话继承原管理员判定和剩余期限；登录码与凭据不进 URL。两站分别使用本域的 Secure、HttpOnly、SameSite=Strict Cookie，原会话撤销时交接会话同时失效。写入要求匹配本站 Origin。会话仅驻留单副本内存，最长 5 分钟。不要记录请求头、表单、会话 Cookie 或令牌。
 
 ## 部署
 
@@ -129,6 +130,8 @@ test -S /run/token-secondary-control/control.sock || exit 1
 kubectl -n monitor apply -k scripts/token-traffic/
 kubectl -n monitor apply -f manifests/uptimekuma/traffic.yaml
 kubectl -n monitor rollout status deployment/uptime-traffic --timeout=120s
+kubectl -n monitor apply -f manifests/uptimekuma/rillmesh-ingress.yaml
+kubectl -n monitor wait certificate/rillmesh.72602.space-tls --for=condition=Ready --timeout=300s
 ```
 
 Kuma 导航依赖这个 ConfigMap。按集群手册完成共享入口与 Kuma 安装后，执行下方匿名和登录验证。撤除面板时先移除共享 Ingress 中的 `/traffic` 路由和 Kuma 导航依赖，保留生产调度依赖的采集器和快照。
@@ -159,8 +162,8 @@ kubectl -n monitor rollout status deployment/uptime-traffic --timeout=120s
 3. 验证匿名访问和登录后功能。Pod 就绪只说明端口可连接；下面两项应依次为 `302` 和 `401`。登录 Kuma 后打开 `#live` 和 `#dispatch`，确认 `dns.json`、`dispatch.json` 返回 `200`、清单版本一致、矩阵数据新鲜。不要为验收页面提交写操作。
 
 ```bash
-for path in /traffic/ /traffic/dispatch.json; do
-  curl -sS --max-time 10 -o /dev/null -w "$path %{http_code}\n" "https://uptime.72602.space$path"
+for path in / /dispatch.json; do
+  curl -sS --max-time 10 -o /dev/null -w "$path %{http_code}\n" "https://rillmesh.72602.space$path"
 done
 ```
 
@@ -209,7 +212,7 @@ node --test scripts/token-traffic/*.test.cjs
 
 ## 调整生产 DNS 权重
 
-登录[调整分流](https://uptime.72602.space/traffic/#allocation-control)核对当前云端配置。按已登记节点调整目标，47 取余且至少保留 1%。点击「暂停」只将对应节点的目标设为 0，点击「重置」还原云端值。以云端回读为准，不要套用离线演练的示例比例。
+登录[调整分流](https://rillmesh.72602.space/#allocation-control)核对当前云端配置。按已登记节点调整目标，47 取余且至少保留 1%。点击「暂停」只将对应节点的目标设为 0，点击「重置」还原云端值。以云端回读为准，不要套用离线演练的示例比例。
 
 管理员点击「应用配比」会先预检，核对当前值和目标值后确认。`POST /traffic/rollout` 在预检字段外还要提供一次性操作 ID。主机端核对每条记录的身份、47 和拟增权节点的健康状态，逐步回读。只有云端回读与目标相符才显示成功。快照刷新前仍可按新值手动发起回退。部分写入失败时，只有中间状态可归因于本次操作、恢复接收方健康且发布锁允许时才尝试恢复原配比。若配置冲突或响应不明，先检查云端配置，不能盲目重发。
 

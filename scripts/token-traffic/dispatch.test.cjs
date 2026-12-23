@@ -36,6 +36,13 @@ test("release receipt requires all known nodes, omits private fields and labels 
     assert.equal(JSON.stringify(result).includes("private"), false);
     assert.equal(result.stale, true);
     assert.equal(result.host.prior, 14);
+    const audit = { ...raw, at: now + 100, nodes: raw.nodes.map(n => ({ id:n.id, paired:true, different:[] })) };
+    const refreshed = projectRelease(raw, fleet, now + 200, audit);
+    assert.equal(refreshed.auditAt, audit.at);
+    assert.ok(refreshed.nodes.every(n => n.result === "verified" && !n.different.length));
+    for (const diff of [{ fleet:"old" }, { revision:"b".repeat(40) }, { at:now - 1 }]) {
+        assert.equal(projectRelease(raw, fleet, now + 200, {...audit,...diff}).auditAt, null);
+    }
     for (const diff of [{ fleet:"wrong" }, { at:now + 3000 }, { nodes:raw.nodes.slice(1) },
         { nodes:raw.nodes.map(n => ({...n, result:"pending"})) },
         { nodes:raw.nodes.map(n => ({...n, different:["router"]})) }])

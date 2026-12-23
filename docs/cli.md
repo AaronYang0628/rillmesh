@@ -35,6 +35,10 @@ revision=579ae9d73114ebbc553ba219dfc2254db8aa394c
 ./rillmesh release plan --all --revision "$revision" --json
 ```
 
+验收后可执行 `./rillmesh release audit --all --revision "$revision" --json`。与只读 `plan` 相比，
+此命令还会原子更新 minipc 的 `/run/uptime-traffic/rillmesh-versions.json`，供面板显示运行版本。
+不更新演练结果。旧演练中记录的是升级前的 PID 与摘要，正式升级后不要用原 UUID 重新执行 `verify`。
+
 - `--host` 读取本机 systemd 和发布回执。`configured` 仅表示配置切换已提交，`loaded` 是引用新路径的服务实例（不含 timer）。`preHandoffProcesses` 仍是切换前的进程。`failed`、`drift` 非空，或阶段为 `review`、`applying`、`restoring` 时退出 3，应核实现场。配置无漂移也不能证明业务正常。
 - `--node`、`--all` 的 `status` 和 `plan` 只读。复用已安装的固定 SSH 身份核验，检查调度器 `/ready`、读取运行进程 `/proc/<pid>/exe` 摘要并复核 PID。读取本地回源摘要需要 `sudo -n`。任一节点核验失败即停止。47 不比较专属路由器。
 - `paired` 表示该节点的回源和边缘程序一致；`different` 只表示和审核基线的构建产物有字节差异。基线为上述版本，Linux amd64、Go 1.26.8、`CGO_ENABLED=0 go build -mod=readonly -trimpath -buildvcs=false`，分别构建 `.`、`./cmd/ingress` 和 `./cmd/traffic-slb`。`comparisonId` 不能用于写入。ECS 变更仍须另行授权并遵守[排空与回退手册](../services/token-fleet/e05-public/README.md)。

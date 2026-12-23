@@ -6,12 +6,12 @@ RillMesh 用多台小带宽 ECS 分担 API 请求、压缩上传和流式回包�
 
 `token.72602.space` → DNS 选择公网入口 → 本机调度器按请求选择本机或私网执行节点 → 压缩网关 → 配对的 minipc 回源服务 → 业务 Ingress。响应仍经原入口返回，调度不能把多条公网带宽合并给单条连接。
 
-`uptime.72602.space/traffic/` 是独立管理页面。Node.js 后端复用 Kuma 登录，读取主机快照，通过受限 Unix socket 调用管理服务。页面不代理业务请求。
+`rillmesh.72602.space` 是独立管理入口。Node.js 后端复用 Kuma 登录，读取主机快照，通过受限 Unix socket 调用管理服务。旧 `/traffic/` 保留为登录和书签入口。页面不代理业务请求。
 
 | 任务 | 从这里开始 |
 |---|---|
 | 修改转发、压缩和并发限制 | [Go 网关](scripts/token-gateway/README.md) · [请求调度器](scripts/token-gateway/cmd/traffic-slb/README.md) |
-| 开发管理页面、API 和模拟数据 | [Traffic](scripts/token-traffic/README.md) · [Deployment 与 Service](manifests/uptimekuma/traffic.yaml) |
+| 开发管理页面、API 和模拟数据 | [Traffic](scripts/token-traffic/README.md) · [Deployment 与 Service](manifests/uptimekuma/traffic.yaml) · [独立 Ingress](manifests/uptimekuma/rillmesh-ingress.yaml) |
 | 节点管理、部署、网络和回退 | [运维总览](services/token-fleet/README.md) · [分机流程](services/token-fleet/e05-public/README.md) · [待验收事项](services/token-fleet/TODO.md) |
 | DNS、采集和历史节点模板 | [控制服务](services/token-secondary/control/README.md) · [DNS 快照](services/uptime-traffic/README.md) · [WRQ](services/token-wrq/README.md) |
 | 隔离压缩实验（独立 Go 模块） | [token-test](scripts/token-test/README.md)，仅使用实验身份与合成请求 |
@@ -25,7 +25,7 @@ RillMesh 用多台小带宽 ECS 分担 API 请求、压缩上传和流式回包�
 ./rillmesh release status --all --json   # 五台 ECS 与配对回源的运行文件摘要
 ```
 
-查看[分发、回退演练和版本统一顺序](docs/cli.md#ecs-隔离分发与回退演练)。[集群概览](https://uptime.72602.space/traffic/#dispatch)对比入口和执行请求；[版本与演练](https://uptime.72602.space/traffic/#releases)展示最近全池演练的只读回执。
+查看[分发与回退演练](docs/cli.md#ecs-隔离分发与回退演练)。[集群概览](https://rillmesh.72602.space/#dispatch)对比入口和执行请求；[版本与演练](https://rillmesh.72602.space/#releases)分别展示全池演练回执和已核验的运行版本。
 
 从本仓库根目录执行。使用 Go 1.25+、Node.js 22 和 Python 3。浏览器预览使用五节点模拟数据，无需账号或线上网关。
 

@@ -357,7 +357,7 @@ class Parser(argparse.ArgumentParser):
 
 def main():
     parser = Parser(prog="rillmesh release", description=__doc__, allow_abbrev=False)
-    parser.add_argument("action", choices=("plan", "stage", "apply", "status", "rollback", "rehearse", "verify"))
+    parser.add_argument("action", choices=("plan", "stage", "apply", "status", "rollback", "rehearse", "verify", "audit"))
     scope = parser.add_mutually_exclusive_group(required=True)
     scope.add_argument("--host", action="store_true", help="minipc host units only")
     scope.add_argument("--node", choices=SLOTS, help="inspect or rehearse one ECS pair")
@@ -379,21 +379,27 @@ def main():
         if a.action == "status":
             return receipt(SLOTS if a.all else (a.node,), a.request_id)
         return execute(DEST, SLOTS if a.all else (a.node,), a.request_id, a.plan)
-    if ((a.revision is not None) != (a.action == "plan") or
+    if a.action == "audit" and not a.all:
+        parser.error("audit requires --all")
+    if ((a.revision is not None) != (a.action in ("plan", "audit")) or
             (a.plan is not None) != (a.action in ("stage", "apply")) or
             (a.request_id is not None and a.action not in ("apply", "rollback", "status"))):
         parser.error("unexpected or missing release options")
     require(socket.gethostname() == "72602-minipc", "WRONG_HOST")
     if not a.host:
-        if a.action not in ("status", "plan") or a.request_id:
-            parser.error("ECS only supports read-only status and plan")
-        if a.action == "plan":
+        if a.action not in ("status", "plan", "audit") or a.request_id:
+            parser.error("unsupported ECS operation")
+        if a.action in ("plan", "audit"):
             require(a.revision == REV, "UNREVIEWED_REVISION")
         require(os.getuid() == pwd.getpwnam("aaron").pw_uid and CURRENT.is_symlink()
                 and CURRENT.readlink() == DEST, "HOST_RELEASE_REQUIRED")
         sys.path.insert(0, str(Path(__file__).resolve().parent))
         from fleet_release import inspect
-        return inspect(DEST, SLOTS if a.all else (a.node,), a.revision)
+        result = inspect(DEST, SLOTS if a.all else (a.node,), a.revision)
+        if a.action == "audit":
+            from drill import publish_audit
+            result["auditAt"] = publish_audit(result)
+        return result
     if a.action == "status":
         last = ROOT / "last"
         request = a.request_id or (last.read_text() if last.exists() else None)

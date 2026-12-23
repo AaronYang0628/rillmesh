@@ -7,7 +7,7 @@ deployment default. Read the provider state at cutover and verify L7 separately.
 
 ## Start here: which service owns the change?
 
-`token.72602.space` carries application traffic. `uptime.72602.space/traffic/`
+`token.72602.space` carries application traffic. `rillmesh.72602.space`
 is a separate management application. Neither is served by the Hugo handbook.
 RillMesh contains the sources below.
 
@@ -470,7 +470,7 @@ systemctl show traffic-slb-observe@{47,115,120,e04,e05}.service -p Id,SubState,N
 
 Every ten seconds the observer atomically publishes `slb-<id>.json` in
 `/run/uptime-traffic/`. Traffic reads the snapshots through its existing
-read-only mount. At `/traffic/#dispatch`, verify all five rows and twenty
+read-only mount. At `https://rillmesh.72602.space/#dispatch`, verify all five rows and twenty
 remote readiness indicators. A missing row or a snapshot older than 35 s is
 unknown. Per-front 5/15/20/60 minute counts restart after a process change,
 counter decrease or sampling gap. A new observer needs two samples. Direct

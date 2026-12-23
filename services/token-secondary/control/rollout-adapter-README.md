@@ -1,6 +1,6 @@
 # Manual Uptime DNS publishing
 
-The authenticated panel at `https://uptime.72602.space/traffic/#allocation-control`
+The authenticated panel at `https://rillmesh.72602.space/#allocation-control`
 uses `/traffic/rollout`. The classic `/traffic/preview` and locked `/traffic/apply`
 are independent. On 2026-12-20 the operator added the WRQ record in the
 console with an initial three-node split of 60:30:10. Use a recent AliDNS readback for

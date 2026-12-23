@@ -59,6 +59,16 @@ def project(job):
                 for n in job["nodes"]])
 
 
+def publish_audit(comparison):
+    """Separate fresh production comparisons from the immutable drill results."""
+    at = int(time.time() * 1000)
+    store(SNAPSHOT.with_name("rillmesh-versions.json"), dict(
+        schema=1, at=at, fleet=comparison["fleet"], revision=comparison["revision"],
+        nodes=[dict(id=n["id"], paired=n["paired"], different=n["different"])
+               for n in comparison["nodes"]]), public=True)
+    return at
+
+
 def receipt(slots, request):
     check(str(uuid.UUID(request)) == request)
     job = json.loads((STATE / request / "receipt.json").read_bytes())
