@@ -36,8 +36,35 @@ revision=579ae9d73114ebbc553ba219dfc2254db8aa394c
 ```
 
 - `--host` 读取本机 systemd 和发布回执。`configured` 仅表示配置切换已提交，`loaded` 是引用新路径的服务实例（不含 timer）。`preHandoffProcesses` 仍是切换前的进程。`failed`、`drift` 非空，或阶段为 `review`、`applying`、`restoring` 时退出 3，应核实现场。配置无漂移也不能证明业务正常。
-- `--node`、`--all` 只允许 `status`、`plan`。复用已安装的固定 SSH 身份核验，检查调度器 `/ready`、读取运行进程 `/proc/<pid>/exe` 摘要并复核 PID。读取本地回源摘要需要 `sudo -n`。任一节点核验失败即停止。47 不比较专属路由器。
+- `--node`、`--all` 的 `status` 和 `plan` 只读。复用已安装的固定 SSH 身份核验，检查调度器 `/ready`、读取运行进程 `/proc/<pid>/exe` 摘要并复核 PID。读取本地回源摘要需要 `sudo -n`。任一节点核验失败即停止。47 不比较专属路由器。
 - `paired` 表示该节点的回源和边缘程序一致；`different` 只表示和审核基线的构建产物有字节差异。基线为上述版本，Linux amd64、Go 1.26.8、`CGO_ENABLED=0 go build -mod=readonly -trimpath -buildvcs=false`，分别构建 `.`、`./cmd/ingress` 和 `./cmd/traffic-slb`。`comparisonId` 不能用于写入。ECS 变更仍须另行授权并遵守[排空与回退手册](../services/token-fleet/e05-public/README.md)。
+
+## ECS 隔离分发与回退演练
+
+2026-12-23 已完成上述 `579ae9d` 基线的首次全池演练，五台共 19 份运行文件（五组边缘和回源、五个调度器、四个专用路由器）。查询既有结果：
+
+```bash
+./rillmesh release status --all --request-id 814813d6-f5bf-4bcf-b965-7f0413bf585c --json
+```
+
+新演练须先核对目标、清单、负载及磁盘余量。使用 `--all` 或全程同一个 `--node <ID>`；`comparisonId` 必须来自同一范围的最新 `plan` 且所有 `paired` 为真。先记录 UUID，切勿把它当版本号。下列命令仅用于已获授权的新演练：
+
+```bash
+requestId=$(python3 -c 'import uuid; print(uuid.uuid4())')
+echo "$requestId"
+./rillmesh release rehearse --all --plan "$comparisonId" --request-id "$requestId" --json
+./rillmesh release verify --all --request-id "$requestId" --json
+```
+
+1. `rehearse` 重新核对计划，从固定 Git 提交离线编译，逐一核验 SHA-256。minipc 用 `~/.local/state/rillmesh/drills/<UUID>/<ID>/`；各 ECS 用 `/opt/rillmesh-stage/<UUID>/`。每个目录独立保存 `previous`（从运行进程复制）和 `candidate`。不传送任何凭据或配置。每次新任务会占用额外磁盘，保留本次目录供复验。
+2. 演练只在该目录中原子切换 `drill-current`：旧 → 新 → 旧。每一步核验文件，最后检查生产 PID、运行摘要及 `/ready`。不执行候选程序，不改服务、DNS 或 L7。`rehearsed` 表示文件回退成功，不证明候选程序能处理请求。
+3. `verify` 用新 SSH 会话复核两套制品、回退链接、运行摘要和原 PID，全部成功才标 `verified`。复验会更新记录。`status --request-id` 只读本机回执。未知结果先查回执；同号演练不会重复分发。`review`、未完成阶段或摘要不符先定位当前节点，勿自动重试或清理。仅全池任务发布脱敏摘要到 `/run/uptime-traffic/rillmesh-release.json`，机器重启后可能无该文件。
+
+### 正式统一顺序（待独立维护窗口）
+
+先重新核验五台与当前目标。按此次差异仅计划 e04（压缩网关和配对回源）→ e05（同前，另含入口路由器）→ 47（配对程序，共享 HAProxy 最后处理）。115、120 与五台调度器摘要已匹配，不需要为版本号重启。差异不代表功能故障。
+
+每次只操作一台。确认剩余容量及双回源、对应维护与流量授权，撤出执行权重，按[分机手册](../services/token-fleet/e05-public/README.md)排空入口和长流，先回源再边缘，必要时再更换路由器。47 走[共享入口手册](../services/token-fleet/primary-mode.md)。每台检查 TLS、健康、定向分配、压缩与 SSE、拒绝和回退，恢复后观察完整窗口再继续。异常停在当前节点，按相反顺序恢复生产备份；演练目录不是服务安装路径。
 
 ## 主机接管命令（已执行，仅供恢复参考）
 

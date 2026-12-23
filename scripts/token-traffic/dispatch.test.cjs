@@ -1,7 +1,8 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const { front } = require("./dispatch.cjs");
-const { distribution } = require("./dispatch.js");
+const { distribution, balance } = require("./dispatch.js");
+const { projectRelease } = require("./release.cjs");
 
 const ids = ["47", "115", "120"];
 const fleet = { revision: "f".repeat(64), nodes: ids.map(id => ({ id, dns: true })) };
@@ -13,6 +14,33 @@ const row = {
     windows: { 5: { since: now - 300000, queued: 3, rejected: 2, nodes: map(id =>
         ({ requests: id === "120" ? 7 : 0, diverted: 0, backend_503: 1, transport_failures: 2, private: "omit" })) } },
 };
+
+test("dispatch balance counts fronts and workers separately and rejects incomplete data", () => {
+    const fronts = map(id => front({ ...row, local: id }, fleet, id, now));
+    fronts["115"].nodes["120"].inflight = 3;
+    const result = balance(ids, fronts, now, 5);
+    assert.equal(result.requests, 21);
+    assert.equal(result.remote, 14);
+    assert.equal(result.rejects, 6);
+    assert.deepEqual(result.rows.map(r => [r.entered, r.executed, r.inflight]), [[7,0,0],[7,0,0],[7,21,3]]);
+    assert.equal(balance(ids, fronts, now + 35000, 5), null);
+    delete fronts["115"].nodes["120"];
+    assert.equal(balance(ids, fronts, now, 5), null);
+});
+
+test("release receipt requires all known nodes, omits private fields and labels old evidence", () => {
+    const raw = { schema: 1, fleet: fleet.revision, at: now, phase: "verified",
+        revision: "a".repeat(40), requestId: "private", host: { loaded: 17, prior: 14, at: now, extra: "private" },
+        nodes: ids.map(id => ({ id, paired: true, different: ["edge"], result: "verified", pid: "private" })) };
+    const result = projectRelease(raw, fleet, now + 86400001);
+    assert.equal(JSON.stringify(result).includes("private"), false);
+    assert.equal(result.stale, true);
+    assert.equal(result.host.prior, 14);
+    for (const diff of [{ fleet:"wrong" }, { at:now + 3000 }, { nodes:raw.nodes.slice(1) },
+        { nodes:raw.nodes.map(n => ({...n, result:"pending"})) },
+        { nodes:raw.nodes.map(n => ({...n, different:["router"]})) }])
+        assert.throws(() => projectRelease({...raw, ...diff}, fleet, now));
+});
 
 test("scheduler projection binds the front, fleet and registered worker set", () => {
     const result = front(row, fleet, "47", now);

@@ -259,3 +259,56 @@ dialog .pair { margin-top: 22px; }
   output { margin-right: auto; }
   .tools { width: 100%; gap: 4px; }
 }
+
+/* RillMesh console. Keep the standalone simulator's layout independent. */
+body:has(#pages) {
+  --ink: #142f38;
+  --muted: #526c73;
+  --border: #d8e5e6;
+  background: #f2f6f6;
+  min-height: 100vh;
+}
+body:has(#pages) .wrap { width: min(1180px, 94%); }
+body:has(#pages) header { background: #103038; border-bottom: 3px solid #26b8a8; }
+body:has(#pages) header .brand:first-child { font-size: 22px; letter-spacing: -.5px; }
+#domain { font: 13px ui-monospace, monospace; color: #b7d6d9; margin-left: 5px; }
+#routing-badge { background: #23474d; color: #dbf7f5; border: 1px solid #42666a; }
+#pages { display: flex; gap: 6px; }
+#pages a {
+  font-size: 14px; font-weight: 600; text-decoration: none; color: var(--muted);
+  padding: 9px 15px; border-radius: 8px;
+}
+#pages a:hover { background: #dceae9; }
+#pages a[aria-current] { background: var(--ink); color: white; }
+body:has(#pages) .heading { margin-block: 18px; }
+.mesh-kpis { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 14px; margin: 18px 0 24px; }
+.mesh-kpis > div { background: #f4f8f8; border: 1px solid #e3ecec; padding: 16px 20px; border-radius: 12px; }
+.mesh-kpis > div:first-child { background: #e5f6f1; border-color: #cae9e1; color: #076654; }
+.mesh-kpis b { display: block; margin-top: 3px; font-size: clamp(21px,2.3vw,30px); line-height: 1.25; }
+#release-rev { font-family: ui-monospace, monospace; font-size: clamp(17px,2vw,25px); }
+#release-time { margin-top: 8px; }
+.release-row {
+  display: grid; grid-template-columns: 1fr 2fr 1fr auto;
+  align-items: center; gap: 10px; padding: 15px 6px; border-top: 1px solid var(--border);
+  overflow-wrap: anywhere; font-size: 14px;
+}
+#release-list { margin-bottom: 12px; }
+.cli-guide { border-top: 1px solid var(--border); padding-top: 16px; margin-top: 18px; }
+.cli-guide summary { cursor: pointer; font-weight: 600; }
+.cli-guide code { display: block; padding: 10px 14px; margin-top: 8px; background: #142f38; color: #ccfff1; border-radius: 8px; overflow-wrap: anywhere; }
+#dispatch-table td:nth-child(4) progress { accent-color: #5772bf; }
+#dispatch-table td:nth-child(6) progress { accent-color: #078274; }
+#dispatch-table tbody tr:hover { background: #f2f9f8; }
+@media (max-width: 740px) {
+  .mesh-kpis { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 8px; margin: 12px 0; }
+  .mesh-kpis > div { padding: 11px; }
+  #pages { width: 100%; gap: 2px; }
+  #pages a { flex: 1 1 auto; text-align: center; font-size: 13px; padding: 9px 3px; }
+  .release-row { grid-template-columns: 1fr auto; gap: 6px; padding-block: 12px; }
+  .release-row strong { grid-area: 1/2; justify-self: end; }
+  .release-row span { font-size: 13px; }
+  .release-row small { text-align: end; }
+  .dispatch-views button { font-size: 12px; }
+  .refresh-tools { justify-content: space-between; }
+  #dispatch .tools { justify-content: space-between; }
+}

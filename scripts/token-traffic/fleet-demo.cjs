@@ -44,15 +44,20 @@ function simulate(count) {
         if (path === "dispatch.json") {
             const map = fn => Object.fromEntries(ids.map((id, i) => [id, fn(id, i)]));
             const fronts = map((id, i) => ({
-                mode: "direct", feedAt: at - 3000, at,
+                mode: "slb", feedAt: at - 3000, at,
                 nodes: map(k => ({ ready: weights[k] ? 1 : 0, weight: weights[k] ? 1 : 0, inflight: 0 })),
                 waiting: 0, windows: Object.fromEntries([5, 15, 20, 60].map(min => [min, {
                     queued: 0, rejected: 0, since: at - min * 60000,
-                    nodes: map((k, j) => ({ requests: i === 0 && j === 1 ? min : 0, diverted: 0, failures: 0, backend503: 0 })),
+                    nodes: map((k, j) => ({ requests: (i === 0 && j === 1 ? min : 0) + (i === j ? min * (i + 1) : 0),
+                        diverted: 0, failures: 0, backend503: 0 })),
                 }])),
             }));
             return reply({ status: "ok", fleet: revision, at, fronts });
         }
+        if (path === "release.json") return reply({ status: "ok", fleet: revision, revision: "ad12ef90", at,
+            phase: "verified", stale: false, host: { loaded: count * 2 + 7, prior: 2, at },
+            nodes: ids.map((id, i) => ({ id, paired: true,
+                different: i % 2 ? [] : ["edge", "origin"], result: "verified" })) });
         if (path === "auto-dns") {
             if (data) {
                 if (data.enabled && (data.fleet !== revision || data.revision !== auto.revision)) return reply({}, 409);
@@ -165,7 +170,7 @@ function page(count, check, withSlb = false) {
     const read = file => readFileSync(join(__dirname, file), "utf8");
     const hash = value => `'sha256-${createHash("sha256").update(value).digest("base64")}'`;
     const css = read("panel.css");
-    const js = [`(${simulate})(${count});`, read("capacity.js"), read("members.js"), read("dispatch.js"), read("load.js"),
+    const js = [`(${simulate})(${count});`, read("capacity.js"), read("members.js"), read("dispatch.js"), read("release.js"), read("load.js"),
         read("observe.js").replaceAll("云端", "模拟端").replaceAll("生产", "模拟")];
     if (check) js.push(`(${check})(${count});`);
     const policy = `default-src 'none'; connect-src 'none'; base-uri 'none'; form-action 'none'; ` +
@@ -173,9 +178,8 @@ function page(count, check, withSlb = false) {
     return read("observe.html").replace('<link rel="stylesheet" href="panel.css">',
         () => `<meta http-equiv="Content-Security-Policy" content="${policy}"><style>${css}</style>`)
         .replace(/<script src="[^"]+" defer><\/script>/g, "")
-        .replace('<section id="live">', () => (withSlb ? slbReport() : "") + '<section id="live">')
-        .replace('<a href="/dashboard">Uptime Kuma</a>', "Traffic 离线演练")
-        .replace("Token 流量管理</div>", `${count} 节点模拟 · 无网络 · 刷新重置</div>`)
+        .replace('<section id="live"', () => (withSlb ? slbReport() : "") + '<section id="live"')
+        .replace('<a href="/dashboard">Uptime Kuma</a>', `${count} 节点模拟 · 无网络 · 刷新重置`)
         .replaceAll("生产 · ", "演练 · ")
         .replaceAll("生产解析", "模拟解析").replaceAll("token.72602.space", "token.example.invalid")
         .replace("</body>", () => js.map(code => `<script>${code}</script>`).join("\n") + "</body>");

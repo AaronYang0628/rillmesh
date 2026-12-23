@@ -25,6 +25,8 @@ RillMesh 用多台小带宽 ECS 分担 API 请求、压缩上传和流式回包�
 ./rillmesh release status --all --json   # 五台 ECS 与配对回源的运行文件摘要
 ```
 
+查看[分发、回退演练和版本统一顺序](docs/cli.md#ecs-隔离分发与回退演练)。[集群概览](https://uptime.72602.space/traffic/#dispatch)对比入口和执行请求；[版本与演练](https://uptime.72602.space/traffic/#releases)展示最近全池演练的只读回执。
+
 从本仓库根目录执行。使用 Go 1.25+、Node.js 22 和 Python 3。浏览器预览使用五节点模拟数据，无需账号或线上网关。
 
 ```bash
@@ -44,4 +46,4 @@ python3 -IB -m unittest discover -s services/uptime-traffic/tests
 
 RillMesh 是网关、面板、主机服务、部署模板及独立实验的唯一源码库。`token-secondary` 和 `token-wrq` 是历史服务前缀。共享 Kuma 主站、Ingress 与 PVC 仍由[集群手册](https://ops.docs.72602.space/installation/monitor/uptimekuma/)管理。
 
-**提交不等于部署。** 原来从 `ops-private` 启动的主机单元已改用 `/opt/rillmesh/current`，存量进程保留到正常重启。ECS 版本检查只读。操作前读[归仓与运行路径](docs/source-handoff.md)。
+**提交不等于部署。** 原来从 `ops-private` 启动的主机单元已改用 `/opt/rillmesh/current`，存量进程保留到正常重启。ECS 支持只读版本检查和隔离分发演练。操作前读[归仓与运行路径](docs/source-handoff.md)。

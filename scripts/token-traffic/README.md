@@ -1,8 +1,12 @@
-# Token Traffic：网关监测与管理
+# RillMesh · 网关集群
 
 从[线上面板](https://uptime.72602.space/traffic/)查看五个公网入口的流量、并发、异常和跨机调度。登录复用 Uptime Kuma，面板有自己的 Node.js 后端。只改页面或接口时，直接看[部署](#部署)。本文中的私有仓库均指 RillMesh；Kuma、共享 Ingress 与 PVC 见[集群手册](https://ops.docs.72602.space/installation/monitor/uptimekuma/)。
 
 ## 从哪里开始
+
+四个独立视图保留原有链接。`#dispatch` 默认按请求数对比入口与执行分布，另有压缩上传、矩阵与异常。`#live` 查看负载、并发与节点管理。`#releases` 显示最近一次全池演练回执。`#allocation-control` 集中管理 DNS。旧的单次访问验收和逐分钟解析流水不再占用面板。
+
+`GET /traffic/release.json` 仅对已登录会话开放。后端从原只读快照目录读取 `rillmesh-release.json`，核对清单、阶段及全量节点，过滤进程号和原始摘要。超过 24 小时标记历史；数据缺失、清单变化或回执有误展示未知。运行版本比对与演练结果属于采样当时，不代表实时部署。分发入口仅在[运维 CLI](../../docs/cli.md)，面板没有远程执行权限。
 
 ```text
 业务请求：token.72602.space → DNS 选择 ECS 入口 → 本机 traffic-slb 按请求选执行节点

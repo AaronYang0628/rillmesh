@@ -357,16 +357,28 @@ class Parser(argparse.ArgumentParser):
 
 def main():
     parser = Parser(prog="rillmesh release", description=__doc__, allow_abbrev=False)
-    parser.add_argument("action", choices=("plan", "stage", "apply", "status", "rollback"))
+    parser.add_argument("action", choices=("plan", "stage", "apply", "status", "rollback", "rehearse", "verify"))
     scope = parser.add_mutually_exclusive_group(required=True)
     scope.add_argument("--host", action="store_true", help="minipc host units only")
-    scope.add_argument("--node", choices=SLOTS, help="read-only ECS inspection")
-    scope.add_argument("--all", action="store_true", help="read-only inspection of all five ECS nodes")
+    scope.add_argument("--node", choices=SLOTS, help="inspect or rehearse one ECS pair")
+    scope.add_argument("--all", action="store_true", help="inspect or rehearse all five ECS pairs")
     parser.add_argument("--revision")
     parser.add_argument("--plan")
     parser.add_argument("--request-id")
     parser.add_argument("--json", action="store_true")
     a = parser.parse_args()
+    if a.action in ("rehearse", "verify") or (a.action == "status" and not a.host and a.request_id):
+        if (a.host or not a.request_id or a.revision or
+                (a.action == "rehearse") != bool(a.plan)):
+            parser.error("rehearse requires a comparison ID and request UUID; verify requires the UUID")
+        require(socket.gethostname() == "72602-minipc" and os.getuid() == pwd.getpwnam("aaron").pw_uid
+                and CURRENT.is_symlink() and CURRENT.readlink() == DEST, "HOST_RELEASE_REQUIRED")
+        job_path(a.request_id)
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        from drill import execute, receipt
+        if a.action == "status":
+            return receipt(SLOTS if a.all else (a.node,), a.request_id)
+        return execute(DEST, SLOTS if a.all else (a.node,), a.request_id, a.plan)
     if ((a.revision is not None) != (a.action == "plan") or
             (a.plan is not None) != (a.action in ("stage", "apply")) or
             (a.request_id is not None and a.action not in ("apply", "rollback", "status"))):
@@ -415,7 +427,7 @@ if __name__ == "__main__":
     try:
         data = main()
         print(json.dumps(dict(schemaVersion=1, **data), indent=None if "--json" in sys.argv else 2))
-        if data.get("failed") or data.get("drift") or data.get("phase") in ("applying", "review", "restoring"):
+        if data.get("failed") or data.get("drift") or data.get("phase") in ("applying", "review", "restoring", "distributing", "verifying"):
             sys.exit(3)
     except Exception as exc:
         reason = str(exc) if isinstance(exc, ValueError) and re.fullmatch("[A-Z_]+(:[a-z0-9@.-]+)?", str(exc)) else type(exc).__name__

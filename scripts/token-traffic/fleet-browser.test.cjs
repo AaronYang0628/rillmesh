@@ -21,7 +21,21 @@ async function exercise(count) {
         assert(document.querySelectorAll("#sliders input").length === count - 1, "sliders");
         assert(el("capacity-plan").textContent.includes("115 较忙"), "capacity plan");
         assert(el("pool-pressure").textContent.includes("最高 · 115"), "recent pressure");
-        assert(el("dispatch-mode").textContent.includes("公网直连"), "real routing mode");
+        const page = async id => {
+            document.querySelector(`#pages a[href="#${id}"]`).click();
+            await tick();
+            assert(el(id).getClientRects().length, "visible page " + id);
+            assert(document.documentElement.scrollWidth <= innerWidth, "page overflow " + id);
+        };
+        assert(el("dispatch-mode").textContent.includes(`${count} / ${count}`), "real routing mode");
+        assert(el("dispatch-remote").textContent === "20" &&
+            el("dispatch-table").textContent.includes("执行占比"), "dispatch overview");
+        await page("releases");
+        assert(el("release-list").children.length === count && el("release-done").textContent === `${count} / ${count}` &&
+            el("release-phase").textContent === "回退复验通过", "rehearsal receipt");
+        assert(el("release-match").textContent !== el("release-done").textContent, "drill is not rollout");
+        await page("dispatch");
+        document.querySelector('[data-dispatch="volume"]').click();
         assert(el("dispatch-summary").textContent.includes("115 最高"), "probe-free imbalance");
         assert(el("dispatch-ready").textContent.includes(`${count*(count-1)}/${count*(count-1)}`), "ready links");
         const dispatch = name => document.querySelector(`[data-dispatch="${name}"]`).click();
@@ -34,6 +48,7 @@ async function exercise(count) {
         dispatch("errors");
         assert(el("dispatch-table").textContent.includes("3 秒"), "feed age");
         dispatch("volume");
+        await page("live");
         assert(!el("open-members").hidden, "operator access");
         el("open-members").click();
         await tick();
@@ -50,7 +65,7 @@ async function exercise(count) {
         const alias = "杭州西湖节点-ABCDEFGHI";
         await rename("115", alias);
         for (const key of ["member-list", "host-115", "host-legend", "pool-pressure", "capacity-plan", "sliders",
-            "current-shares", "sample-shares", "validations", "draft", "compare-plots", "dispatch-table"]) {
+            "current-shares", "sample-shares", "release-list", "draft", "compare-plots", "dispatch-table"]) {
             assert(el(key).textContent.includes(alias), "missing alias: " + key);
         }
         assert(document.documentElement.scrollWidth <= innerWidth, "alias overflow");
@@ -105,6 +120,7 @@ async function exercise(count) {
             assert(skew.open && skew.textContent.includes("120 占用 16/24") && skew.textContent.includes("8.3 个百分点"), "pressure gap");
         }
         assert(document.documentElement.scrollWidth <= innerWidth, "overflow");
+        await page("allocation-control");
         const id = count === 3 ? "120" : `e${String(count).padStart(2, "0")}`;
         assert(el("slider-" + id).valueAsNumber === (count === 3 ? 50 : 10), "initial");
         el("pause-" + id).click();
@@ -118,6 +134,7 @@ async function exercise(count) {
         el("rollout-confirm").click();
         await tick();
         assert(el("current-shares").textContent.includes(`${id} · 0%`), "readback");
+        await page("live");
         const tab = async k => { document.querySelector(`[data-view="${k}"]`).click(); await tick(); };
         await tab(id);
         el("limit-select").value = "12";
@@ -132,6 +149,7 @@ async function exercise(count) {
         await tab("47");
         assert(!el("limit-panel").hidden && !el("web-counters").hidden && !el("relay-counters").hidden, "shared entry");
         assert(el("incident-host").textContent === "47" && el("limit-select").value === "24", "primary isolated");
+        await page("allocation-control");
         el("auto-enable").click();
         await tick();
         assert(el("primary-only").disabled && el("slider-115").disabled && !el("auto-disable").disabled, "automatic lock");

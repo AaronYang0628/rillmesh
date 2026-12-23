@@ -12,6 +12,7 @@ const { configuration, lastValidation } = require("./configuration.cjs");
 const { preflight, administer, installedNames, primaryRouting } = require("./control.cjs");
 const { load, incidents } = require("./load.cjs");
 const { dispatch } = require("./dispatch.cjs");
+const { release } = require("./release.cjs");
 const { readFleet, resources, nodeRoute } = require("./fleet.cjs");
 const { DnsTrial } = require("./dns-trial.cjs");
 const trial = new DnsTrial();
@@ -58,6 +59,7 @@ function assets() {
         ["/traffic/members.js", "members.js", "text/javascript"],
         ["/traffic/load.js", "load.js", "text/javascript"],
         ["/traffic/dispatch.js", "dispatch.js", "text/javascript"],
+        ["/traffic/release.js", "release.js", "text/javascript"],
         ["/traffic/panel.css", "panel.css", "text/css"],
         ["/traffic/lab/", "index.html", "text/html"],
         ["/traffic/lab/panel.css", "panel.css", "text/css"],
@@ -105,6 +107,8 @@ function handler(files, authorize = guard(), inventory = readFleet) {
             json(await incidents(req.trafficAdmin, { prefix: route === "/traffic/wrq-incidents.json" ? "wrq" : "secondary" }));
         } else if (route === "/traffic/dispatch.json") {
             json(await dispatch(await inventory()));
+        } else if (route === "/traffic/release.json") {
+            json(await release(await inventory()));
         } else if (route === "/traffic/dns.json") {
             const fleet = await inventory();
             const checks = (fleet?.nodes ?? []).filter(n => n.mode === "relay").map(async n =>

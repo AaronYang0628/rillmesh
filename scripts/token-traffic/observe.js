@@ -15,7 +15,23 @@ const dialog = byId("confirm-rollout");
 const ratio = weights => nodes.map(id => `${nodeName(id)} · ${weights[id]}%`).join(" / ");
 const changes = (from, to) => nodes.filter(id => from[id] !== to[id])
     .map(id => `${nodeName(id)}：${from[id]}% → ${to[id]}%`).join("，");
-byId("open-weights").onclick = () => byId("current-dns").scrollIntoView({ block: "start" });
+function showPage() {
+    const links = [...document.querySelectorAll("#pages a")];
+    const hash = location.hash === "#failures" ? "#live" :
+        ["#current-dns", "#weights", "#automation"].includes(location.hash) ? "#allocation-control" : location.hash;
+    const selected = links.find(a => a.hash === hash) ?? links[0];
+    for (const a of links) {
+        if (a === selected) a.setAttribute("aria-current", "page");
+        else a.removeAttribute("aria-current");
+    }
+    for (const container of document.querySelectorAll("[data-page]")) {
+        container.hidden = container.dataset.page !== selected.hash.slice(1);
+    }
+    if (location.hash !== "#failures") window.scrollTo(0, 0);
+}
+window.addEventListener("hashchange", showPage);
+showPage();
+byId("open-weights").onclick = () => { location.hash = "allocation-control"; };
 const currentWeights = () => lastWrite?.weights ?? expected;
 const same = (a, b) => a === b || !!a && !!b && Object.keys(a).length === nodes.length &&
     Object.keys(b).length === nodes.length && nodes.every(id => a[id] === b[id]);
@@ -131,7 +147,7 @@ window.addEventListener("traffic-draft", ({ detail }) => {
     const message = byId("member-message");
     const action = detail.enable ? "启用" : "暂停";
     if (automatic?.enabled || switching) {
-        message.textContent = `请先在页面顶部手动接管，再预览${action}方案。`;
+        message.textContent = `请先在 DNS 分流页手动接管，再预览${action}方案。`;
         return;
     }
     if (viewerOnly || !writableConfig || !unlocked || !expected || lastWrite || publishing || previewing ||
@@ -145,7 +161,7 @@ window.addEventListener("traffic-draft", ({ detail }) => {
     message.textContent = "";
     byId("preview-result").textContent =
         `${action} ${nodeName(detail.id)} 的方案：${changes(expected, detail.target)}。仅预览，尚未生效。`;
-    byId("weights").scrollIntoView({ block: "start" });
+    location.hash = "allocation-control";
 });
 
 function rolloutControls() {
@@ -342,8 +358,9 @@ function showConfiguration(config, latest) {
         known && latest && !confirmed ? "请复核权威 DNS 的应答地址和 TTL。" : "";
 }
 
-function render({ history, config, fleet, validations, names, trial, primary }) {
+function render({ history, config, fleet, names, trial, primary }) {
     showNames(fleet, names);
+    releasePanel.refresh(fleet);
     if (primary) window.dispatchEvent(new CustomEvent("primary-status", { detail: primary }));
     const monitor = byId("dns-trial");
     monitor.hidden = !automatic || viewerOnly || automatic.enabled || trial === undefined;
@@ -358,11 +375,6 @@ function render({ history, config, fleet, validations, names, trial, primary }) 
         (decision[trial?.state] || "等待两台权威 DNS 和当前设置核对通过") +
         (trial?.proposal ? `。上次模拟 ${time(trial.proposal.at)}：${changes(trial.weights, trial.proposal.target)}` : "") + "。";
     window.dispatchEvent(new CustomEvent("traffic-fleet", { detail: { fleet, config, viewerOnly } }));
-    byId("validations").replaceChildren(...(fleet?.nodes ?? []).filter(n => n.mode === "relay").map(({ id }) => {
-        const at = validations[id];
-        return text("p", `${nodeName(id)} · ` + (at ?
-            `检查通过 · ${new Date(at).toLocaleString("zh-CN", { hour12: false })}` : "暂无检查结果"));
-    }));
     const latest = history.at(-1);
     showConfiguration(config, latest && Date.now() - latest.at <= 150000 ? latest : null);
     if (!latest || Date.now() - latest.at > 150000) {
@@ -393,12 +405,6 @@ function render({ history, config, fleet, validations, names, trial, primary }) 
             text("small", r.ms === null ? "—" : `${r.ms} ms`));
         return row;
     }));
-    byId("events").replaceChildren(...history.slice().reverse().map(r => {
-        const item = document.createElement("li");
-        item.append(text("time", time(r.at)), text("span", r.results.map(v =>
-            `${v.name.split(".")[0]} → ${summary(v.answers)}`).join("　")));
-        return item;
-    }));
 }
 
 let automatic = null, switching = false;
@@ -409,7 +415,7 @@ function displayAutomation() {
     byId("automation-status").textContent = switching ? "正在切换" :
         !matching ? "状态待确认" : a.enabled ? "自动分流中" : "手动分流中";
     byId("routing-badge").textContent = !matching ? "生产 · DNS 分流" :
-        a.enabled ? "生产 · 自动分流" : "生产 · 手动分流";
+        a.enabled ? "生产 · DNS 自动" : "生产 · DNS 手动";
     byId("auto-enable").disabled = switching || publishing || previewing || !matching || a.enabled ||
         !unlocked || !writableConfig || !!lastWrite || !same(currentWeights(), targetWeights());
     byId("auto-disable").disabled = switching || (matching && !a.enabled);
@@ -485,6 +491,7 @@ async function refresh() {
     } catch {
         showConfiguration(null, null);
         dispatchPanel.update(null);
+        releasePanel.refresh(null);
         byId("dns-trial").hidden = true;
         byId("notice").textContent = "暂无新鲜样本。下方如有数据，仅为上一次结果。";
         byId("state").textContent = "未知";
