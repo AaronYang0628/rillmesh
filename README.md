@@ -20,12 +20,18 @@ RillMesh 用多台小带宽 ECS 分担 API 请求、压缩上传和流式回包�
 
 在 `72602-minipc` 运行 `./rillmesh status` 查看集群快照，Agent 使用 `./rillmesh status --json`。见 [CLI 接口与发布设计](docs/cli.md)。
 
+```bash
+./rillmesh release status --host --json  # minipc 发布回执、加载路径及切换前的进程
+./rillmesh release status --all --json   # 五台 ECS 与配对回源的运行文件摘要
+```
+
 从本仓库根目录执行。使用 Go 1.25+、Node.js 22 和 Python 3。浏览器预览使用五节点模拟数据，无需账号或线上网关。
 
 ```bash
 node scripts/token-traffic/fleet-demo.cjs 5 > /tmp/rillmesh-preview.html
 node --test scripts/token-traffic/*.test.cjs
 node --test tests/cli.test.cjs
+python3 -IB -m unittest discover -s tests
 (cd scripts/token-gateway && go test -mod=readonly ./...)
 (cd scripts/token-test && go test -mod=readonly ./...)
 python3 -IB -m unittest discover -s services/token-fleet
@@ -38,4 +44,4 @@ python3 -IB -m unittest discover -s services/uptime-traffic/tests
 
 RillMesh 是网关、面板、主机服务、部署模板及独立实验的唯一源码库。`token-secondary` 和 `token-wrq` 是历史服务前缀。共享 Kuma 主站、Ingress 与 PVC 仍由[集群手册](https://ops.docs.72602.space/installation/monitor/uptimekuma/)管理。
 
-**提交不等于部署。** 现网部分服务仍读取旧安装目录；新模板面向 `/opt/rillmesh/current`，尚未切换。操作前读[归仓与运行路径](docs/source-handoff.md)。
+**提交不等于部署。** 原来从 `ops-private` 启动的主机单元已改用 `/opt/rillmesh/current`，存量进程保留到正常重启。ECS 版本检查只读。操作前读[归仓与运行路径](docs/source-handoff.md)。

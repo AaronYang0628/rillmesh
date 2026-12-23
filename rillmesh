@@ -6,6 +6,8 @@ const { configuration } = require("./scripts/token-traffic/configuration.cjs");
 const { dispatch } = require("./scripts/token-traffic/dispatch.cjs");
 
 const usage = `Usage: ./rillmesh status [--json]
+       ./rillmesh release --help
+Status:
 Read local DNS and scheduler snapshots on 72602-minipc. No network or writes.
 Exit: 0 complete, 1 unavailable, 2 invalid arguments, 3 partial.
 Complete data is not a deployment health check.`;
@@ -31,6 +33,12 @@ function status(fleet, dns, matrix, now) {
 }
 
 async function main(args) {
+    if (args[0] === "release") {
+        const { spawnSync } = require("node:child_process");
+        const script = require("node:path").join(__dirname, "ops", "release.py");
+        const run = spawnSync("/usr/bin/python3", ["-IB", script, ...args.slice(1)], { stdio: "inherit" });
+        return run.status ?? 1;
+    }
     const json = args.includes("--json");
     function fail(code, message, exit) {
         if (json) console.log(JSON.stringify({ schemaVersion: 1, status: "error", code }));

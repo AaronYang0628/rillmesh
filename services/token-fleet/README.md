@@ -1,8 +1,8 @@
 # Traffic fleet — production management plane
 
 Develop only in RillMesh. Read the [runtime handoff](../../docs/source-handoff.md)
-before applying any unit. The installed units still depend on the frozen
-legacy files; new templates use `/opt/rillmesh/current`. No test ratio is a
+before applying any unit. Host units now use `/opt/rillmesh/current`; keep
+the legacy files for existing processes and rollback. No test ratio is a
 deployment default. Read the provider state at cutover and verify L7 separately.
 
 ## Start here: which service owns the change?

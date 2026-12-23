@@ -23,13 +23,33 @@
 
 `nodes[]` 每行是一个公网入口。`dnsPercent` 是该入口的 DNS 比例；`mode` 是入口线路；`workers[执行节点ID]` 是该入口看到的 L7 权重、就绪和在途数。`null` 是未知，不能当作零。排查某执行节点在途时要看所有入口对应的列，不能只看同名入口。直连和已有长连接还需独立核对。
 
-## 规划：版本发布（尚未实现）
+## 发布接口：先核对现网
 
-只提供一个发布流程，由 minipc 调用受限的主机操作，Agent 不拼接远程 shell。命令使用稳定节点 ID，拒绝任意 IP、SSH 参数和可变的 `latest`。所有步骤支持 `--json`，不依赖终端交互。
+在 `72602-minipc` 以 `aaron` 运行，发布工具使用系统 Python 3.14。下列命令只读：
 
-1. `release plan --revision <完整提交> --node e04`：只读比对目标及现网版本，给出变更组件、配对回源、排空条件、权重影响与回退版本。全池须显式指定 `--all`。输出绑定清单、制品摘要和基线的 `planId`。
-2. `release apply --plan <planId> --request-id <唯一值>`：仅在有对应运维授权时执行。核对基线和计划有效性；同一请求返回原任务，冲突或计划过期即停止。持久化 `jobId`，锁定发布，逐台执行。变更 DNS 需要计划中列出并单独授权。
-3. `release status --job <jobId>`：返回每台的进度、版本摘要、验收结果和下一步。Agent 断线后先查询；提交结果不明时按原 `request-id` 查找任务，禁止生成新请求盲重发。
-4. `release rollback --job <jobId> --node e04`：仅恢复该任务记录的已核对旧版本。先排空，恢复后检查运行进程摘要和业务路径。状态不明时暂停，保留现场。
+```bash
+./rillmesh release status --host --json
+./rillmesh release status --node e04 --json
+./rillmesh release status --all --json
+revision=579ae9d73114ebbc553ba219dfc2254db8aa394c
+./rillmesh release plan --all --revision "$revision" --json
+```
 
-独立入口先灰度，115 保留实验 SNI 隔离，47 的共享 HAProxy 最后处理。沿用[分机排空与回退手册](../services/token-fleet/e05-public/README.md)。保留审计所需的请求号、目标、摘要和结果；输出不含令牌、私钥、请求正文或原始主机日志。
+- `--host` 读取本机 systemd 和发布回执。`configured` 仅表示配置切换已提交，`loaded` 是引用新路径的服务实例（不含 timer）。`preHandoffProcesses` 仍是切换前的进程。`failed`、`drift` 非空，或阶段为 `review`、`applying`、`restoring` 时退出 3，应核实现场。配置无漂移也不能证明业务正常。
+- `--node`、`--all` 只允许 `status`、`plan`。复用已安装的固定 SSH 身份核验，检查调度器 `/ready`、读取运行进程 `/proc/<pid>/exe` 摘要并复核 PID。读取本地回源摘要需要 `sudo -n`。任一节点核验失败即停止。47 不比较专属路由器。
+- `paired` 表示该节点的回源和边缘程序一致；`different` 只表示和审核基线的构建产物有字节差异。基线为上述版本，Linux amd64、Go 1.26.8、`CGO_ENABLED=0 go build -mod=readonly -trimpath -buildvcs=false`，分别构建 `.`、`./cmd/ingress` 和 `./cmd/traffic-slb`。`comparisonId` 不能用于写入。ECS 变更仍须另行授权并遵守[排空与回退手册](../services/token-fleet/e05-public/README.md)。
+
+## 主机接管命令（已执行，仅供恢复参考）
+
+`ops/release.py` 仅允许固定版本从旧基线迁往独立发布目录。`plan` 要求旧配置仍在位，接管后使用 `status`。不接受任意分支、目录、SSH 参数或其他节点的写操作。修改类命令内部使用 `sudo -n`，只从审核过的代码运行。
+
+```bash
+./rillmesh release plan --host --revision "$revision" --json
+./rillmesh release stage --host --plan "$planId" --json
+./rillmesh release apply --host --plan "$planId" --request-id "$requestId" --json
+./rillmesh release status --host --request-id "$requestId" --json
+```
+
+`planId` 取自计划。执行前生成并记下唯一 UUID `requestId`。`stage` 校验 Git 归档、重建独立 Certbot 环境并离线校验单元；`apply` 在锁下备份、逐文件原子替换和 `daemon-reload`，不重启服务。失败时尝试恢复原文件及链接。结果不明先按原请求号查询；同一请求不会二次执行。已发现外部改动时不覆盖。
+
+仅在授权回退且已确认原路径、依赖和切换后启动的进程状态后，使用 `./rillmesh release rollback --host --request-id "$requestId" --json`。回退也只切换配置，不重启进程。核对 `rolled_back`、定时器、双端限额及新鲜快照。见[实际交接范围](source-handoff.md)。
