@@ -8,3 +8,4 @@
 - DNS 入口分配、L7 执行权重和管理页面是独立操作。调度服务不得重放已提交的请求。不要为诊断面板中断生产负载推送。
 - 密钥、证书私钥、授权回执、用户数据和运行快照留在所属主机。不要将原仓库的未提交文件、主机备份或凭据带入本仓库。
 - ECS 先 `release plan`，获准后才 `release rehearse` 分发到隔离目录；同一 UUID 用 `release verify` 复验。只查询用 `release status --all --request-id <UUID> --json`。演练成功不等于生产升级授权；不要把 staging 目录链接到服务。`review` 先查回执，不重发。
+- 面板入口为 `https://rillmesh.72602.space/`。独立 Ingress 在 `manifests/uptimekuma/rillmesh-ingress.yaml`；保留 Kuma `/traffic/` 登录交接和 `nav.js`。`release audit --all --revision <审核基线> --json` 可刷新运行版本快照，不得用历史演练记录代替生产摘要。`ops/unify.py` 属于单次已批准窗口，不是通用升级命令。
