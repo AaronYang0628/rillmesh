@@ -1,0 +1,10 @@
+#!/bin/bash
+set -euo pipefail
+[[ "$(hostname)" == "72602-minipc" ]]
+ssh -TG ecs-lc-99 | awk '
+  $1=="hostname" {host=$2}
+  $1=="port" {port=$2}
+  $1=="user" {user=$2}
+  $1=="proxycommand" || $1=="proxyjump" || $1=="remotecommand" {bad=1}
+  END {exit (bad || host!="115.29.224.174" || port!="22" || user!="root")}
+'

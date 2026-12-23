@@ -1,0 +1,49 @@
+#!/bin/bash
+set -euo pipefail
+PATH=/opt/token-test:/usr/bin:/usr/sbin:/bin:/sbin
+role=$(cat /etc/token-test/role)
+case "$role" in
+  origin) own=10.78.0.2; peer=10.78.0.1 ;;
+  edge)   own=10.78.0.1; peer=10.78.0.2 ;;
+  *) exit 1 ;;
+esac
+
+dev=wgtt0
+ns=token-test
+stop_link() {
+  if [[ "$role" == origin ]]; then
+    ip -n "$ns" link del "$dev" 2>/dev/null || true
+    ip netns delete "$ns" 2>/dev/null || true
+  else
+    ip link del "$dev" 2>/dev/null || true
+  fi
+}
+if [[ "$1" == down ]]; then stop_link; exit 0; fi
+[[ "$1" == up ]]
+! ip link show "$dev" &>/dev/null || exit 1
+pub=$(cat /etc/token-test/peer.pub)
+prefix=()
+if [[ "$role" == origin ]]; then
+  ip netns add "$ns"
+  trap stop_link ERR
+  # The WireGuard UDP socket remains in the initial namespace; its only
+  # cleartext interface is in this empty namespace, with no LAN route.
+  ip link add "$dev" type wireguard
+  if ! ip link set "$dev" netns "$ns"; then
+    ip link del "$dev"
+    stop_link
+    exit 1
+  fi
+  prefix=(ip netns exec "$ns")
+  ip -n "$ns" link set lo up
+  # The host's packaged wg profile permits keys under /etc/wireguard only.
+  "${prefix[@]}" wg set "$dev" private-key /etc/wireguard/token-test/wg.key \
+    peer "$pub" allowed-ips "$peer/32" endpoint 115.29.224.174:51821 persistent-keepalive 25
+else
+  ip link add "$dev" type wireguard
+  trap stop_link ERR
+  wg set "$dev" private-key /etc/token-test/wg.key listen-port 51821 \
+    peer "$pub" allowed-ips "$peer/32"
+fi
+"${prefix[@]}" ip address add "$own/32" peer "$peer/32" dev "$dev"
+"${prefix[@]}" ip link set "$dev" mtu 1380 up

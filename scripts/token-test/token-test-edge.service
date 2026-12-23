@@ -1,0 +1,25 @@
+[Unit]
+Description=Isolated token-test TLS and streaming compression edge
+After=network-online.target token-test-link.service
+Wants=network-online.target token-test-link.service
+
+[Service]
+DynamicUser=yes
+StateDirectory=token-test-edge
+StateDirectoryMode=0700
+LoadCredential=access:/etc/token-test/access
+ExecStart=/opt/token-test/token-test edge
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+Environment=GOMEMLIMIT=192MiB GOMAXPROCS=2
+MemoryMax=384M
+LimitCORE=0
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

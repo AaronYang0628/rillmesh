@@ -1,0 +1,31 @@
+[Unit]
+Description=Isolated compression test decoder and synthetic response
+After=token-test-link.service
+Requires=token-test-link.service
+PartOf=token-test-link.service
+
+[Service]
+User=aaron
+Group=aaron
+RuntimeDirectory=token-test-origin
+RuntimeDirectoryMode=0700
+UMask=0077
+NetworkNamespacePath=/run/netns/token-test
+ExecStart=/opt/token-test/token-test origin
+Environment=GOMEMLIMIT=256MiB GOMAXPROCS=2
+Nice=10
+CPUQuota=100%
+MemoryMax=512M
+LimitCORE=0
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateDevices=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_INET AF_UNIX
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

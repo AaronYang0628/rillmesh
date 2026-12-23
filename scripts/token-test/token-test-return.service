@@ -1,0 +1,12 @@
+[Unit]
+Description=Isolated loopback return path for the token-test gateway
+
+[Service]
+ExecStartPre=/opt/token-test/check-alias
+ExecStart=/usr/bin/ssh -T -N -o BatchMode=yes -o StrictHostKeyChecking=yes -o UpdateHostKeys=no -o ExitOnForwardFailure=yes -o ForwardAgent=no -o Compression=no -o ServerAliveInterval=15 -o ServerAliveCountMax=3 -o ConnectTimeout=8 -L 127.0.0.1:19732:127.0.0.1:19732 -R 127.0.0.1:19731:/run/token-test-origin/return.sock ecs-lc-99
+Restart=always
+RestartSec=15
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=default.target

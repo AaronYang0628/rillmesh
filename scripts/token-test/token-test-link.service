@@ -1,0 +1,13 @@
+[Unit]
+Description=WireGuard link for isolated compression tests
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/opt/token-test/token-test-link up
+ExecStop=/opt/token-test/token-test-link down
+
+[Install]
+WantedBy=multi-user.target
