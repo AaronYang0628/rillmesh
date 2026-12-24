@@ -16,8 +16,8 @@ async function exercise(count) {
     window.confirm = () => true;
     try {
         for (let i = 0; i < 10 && el("open-members").hidden; i++) await tick();
-        assert(document.querySelectorAll(".compare-card").length === count, "cards");
-        assert(document.querySelectorAll("#compare-plots path").length === count * 4, "charts");
+        assert(document.querySelectorAll("#node-table .node-row").length === count, "one row per node");
+        assert(document.querySelectorAll("#node-table .spark path").length === count * 5, "trends");
         assert(document.querySelectorAll("#sliders input").length === count - 1, "sliders");
         assert(el("capacity-plan").textContent.includes("115 较忙"), "capacity plan");
         assert(el("pool-pressure").textContent.includes("最高 · 115"), "recent pressure");
@@ -29,14 +29,14 @@ async function exercise(count) {
         };
         assert(el("dispatch-mode").textContent.includes(`${count} / ${count}`), "real routing mode");
         assert(el("dispatch-remote").textContent === "20" &&
-            el("dispatch-table").textContent.includes("执行占比"), "dispatch overview");
+            el("dispatch-table").textContent.includes("入口 ↓ / 执行 →"), "matrix by default");
+        assert(document.querySelectorAll("#inspector .pair-figures small").length === 2 &&
+            /占全部 \d+\.\d%/.test(document.querySelector("#inspector .pair-figures").textContent), "request share");
         await page("releases");
         assert(el("release-list").children.length === count && el("release-done").textContent === `${count} / ${count}` &&
             el("release-phase").textContent === "回退复验通过", "rehearsal receipt");
         assert(el("release-match").textContent !== el("release-done").textContent, "drill is not rollout");
         await page("dispatch");
-        document.querySelector('[data-dispatch="volume"]').click();
-        assert(el("dispatch-summary").textContent.includes("115 最高"), "probe-free imbalance");
         assert(el("dispatch-ready").textContent.includes(`${count*(count-1)}/${count*(count-1)}`), "ready links");
         const dispatch = name => document.querySelector(`[data-dispatch="${name}"]`).click();
         dispatch("matrix");
@@ -47,8 +47,15 @@ async function exercise(count) {
         assert(document.documentElement.scrollWidth <= innerWidth, "matrix overflow");
         dispatch("errors");
         assert(el("dispatch-table").textContent.includes("3 秒"), "feed age");
-        dispatch("volume");
         await page("live");
+        assert(el("failures").hidden && document.querySelector(".load-tabs").hidden, "overview is pool wide");
+        assert(el("live-title").textContent.includes("115 最忙"), "busiest headline");
+        document.querySelector("#host-115 .node-open").click();
+        await tick();
+        assert(!el("metric-body").hidden && el("comparison").hidden && el("incident-host").textContent === "115", "row opens node");
+        document.querySelector('[data-view="compare"]').click();
+        await tick();
+        assert(!el("comparison").hidden, "back to all nodes");
         assert(!el("open-members").hidden, "operator access");
         el("open-members").click();
         await tick();
@@ -64,8 +71,8 @@ async function exercise(count) {
         };
         const alias = "杭州西湖节点-ABCDEFGHI";
         await rename("115", alias);
-        for (const key of ["member-list", "host-115", "host-legend", "pool-pressure", "capacity-plan", "sliders",
-            "current-shares", "sample-shares", "release-list", "draft", "compare-plots", "dispatch-table"]) {
+        for (const key of ["member-list", "host-115", "live-title", "pool-pressure", "capacity-plan", "sliders",
+            "current-shares", "sample-shares", "release-list", "draft", "node-table", "dispatch-table"]) {
             assert(el(key).textContent.includes(alias), "missing alias: " + key);
         }
         assert(document.documentElement.scrollWidth <= innerWidth, "alias overflow");
@@ -82,7 +89,7 @@ async function exercise(count) {
         el("reset-draft").click();
         await rename("115", "");
         await rename("47", "");
-        assert(el("host-115").textContent.includes("115 · 压缩") && !el("current-shares").textContent.includes(alias), "restore IDs");
+        assert(document.querySelector("#host-115 .node-open").textContent === "115" && !el("current-shares").textContent.includes(alias), "restore IDs");
         if (count === 3) {
             el("member-ip").value = "192.0.2.4";
             el("register-member").click();
@@ -167,20 +174,283 @@ async function exercise(count) {
     }
 }
 
+async function topology(count) {
+    const el = id => document.getElementById(id);
+    const q = selector => document.querySelector(selector);
+    const assert = (ok, reason) => { if (!ok) throw new Error(reason); };
+    const tick = () => new Promise(resolve => setTimeout(resolve, 50));
+    const violations = [];
+    document.addEventListener("securitypolicyviolation", event => violations.push(event.violatedDirective));
+    window.confirm = () => true;
+
+    // Faults are injected between the page and the offline mock.
+    const fault = {};
+    const mock = window.fetch;
+    window.fetch = async (path, options) => {
+        if (fault.lost && path.endsWith(`/${fault.lost}/load.json`)) return new Response("", { status: 503 });
+        if (fault.web && path === "primary-load.json") return new Response("", { status: 503 });
+        if (fault.dns && path === "dns.json") return new Response("", { status: 503 });
+        const response = await mock(path, options);
+        if (fault.otherFleet && path === "auto-dns") {
+            return Response.json({ ...await response.json(), fleet: "0".repeat(64) });
+        }
+        if (fault.origin && path.endsWith(`/${fault.origin}/load.json`)) {
+            const data = await response.json();
+            data.totals.originActive = data.totals.originLimit;
+            data.latest.cpu = null;
+            return Response.json(data);
+        }
+        if (fault.partial && path.endsWith(`/${fault.partial}/load.json`)) {
+            const data = await response.json();
+            data.interval.complete = false;
+            return Response.json(data);
+        }
+        if (fault.gaps && path.endsWith(`/${fault.gaps}/load.json`)) {
+            const data = await response.json();
+            data.totals.originRejected = null;
+            return Response.json(data);
+        }
+        if (fault.full && path.endsWith(`/${fault.full}/load.json`)) {
+            const data = await response.json();
+            for (const row of data.history.slice(-3)) row[11] = 2;
+            data.latest.active = data.totals.originActive = data.latest.limit;
+            return Response.json(data);
+        }
+        if (fault.stale && path === "dispatch.json") {
+            const data = await response.json();
+            data.fronts[fault.stale].feedAt -= 60000;
+            return Response.json(data);
+        }
+        return response;
+    };
+    const until = async (done, reason) => {
+        for (let i = 0; i < 60; i++) {
+            if (done()) return;
+            if (i % 8 === 0) el("refresh").click();
+            await tick();
+        }
+        throw new Error(reason);
+    };
+    const title = () => el("hero-title").textContent;
+    const node = id => q(`#topology [data-node="${id}"]`);
+    const press = async (target, key) => {
+        if (key) target.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true }));
+        else target.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+        await tick();
+    };
+    const op = name => q(`#inspector [data-op="${name}"]`);
+    const band = (from, to) => q(`#topology .flow[data-from="${from}"][data-to="${to}"]`);
+    const inspected = () => q("#inspector .identity strong")?.textContent;
+    try {
+        await until(() => node("47") && title().includes("带宽偏高"), "initial map");
+        assert(document.querySelectorAll("#topology [data-node]").length === count * 2, "two plates per node");
+        assert(inspected() === "47" && !op("pause"), "primary cannot be paused");
+
+        // The worker's state colours a band, and attention follows the alert.
+        fault.full = "115";
+        await until(() => title().includes("115 满载"), "alert headline");
+        assert(inspected() === "115", "alert selected");
+        assert(band("47", "115").classList.contains("tone-alert"), "cross band takes the worker colour");
+        assert(band("47", "47").classList.contains("tone-ok"), "healthy band");
+        const ledger = id => el("host-" + id);
+        assert(ledger("115").classList.contains("tone-alert") && ledger("115").textContent.includes("并发已满") &&
+            el("live-title").textContent.includes("115 有告警"), "ledger alert");
+        delete fault.full;
+        await until(() => !title().includes("拒绝"), "alert cleared");
+
+        // Neither a saturated origin nor a missing reading may look healthy or zero.
+        fault.origin = "115";
+        await until(() => node("115").classList.contains("tone-alert"), "full origin");
+        await press(node("115"));
+        const cpu = [...document.querySelectorAll("#inspector .gauges > div")].find(n => n.textContent.includes("CPU"));
+        assert(cpu.textContent.includes("—") && !cpu.querySelector("progress"), "no meter for unknown");
+        assert(ledger("115").querySelectorAll(".node-value")[3].textContent === "—", "unknown CPU in ledger");
+        delete fault.origin;
+        await until(() => node("115").classList.contains("tone-ok"), "origin cleared");
+
+        fault.web = true;
+        await until(() => node("47").classList.contains("tone-unknown"), "unverified primary");
+        assert(ledger("47").classList.contains("tone-unknown"), "unverified row");
+        delete fault.web;
+        await until(() => node("47").classList.contains("tone-ok"), "primary verified");
+
+        fault.lost = "120";
+        await until(() => ledger("120").classList.contains("tone-unknown"), "missing row");
+        assert(ledger("120").textContent.includes("读不到") && !ledger("120").querySelector(".spark") &&
+            [...ledger("120").querySelectorAll(".node-value")].every(n => n.textContent === "—"), "missing row is not zero");
+        delete fault.lost;
+        await until(() => ledger("120").classList.contains("tone-ok"), "row back");
+
+        // Neither missing counters nor a failed inventory read may pass for healthy.
+        fault.gaps = "120";
+        await until(() => ledger("120").classList.contains("tone-unknown"), "missing counters");
+        assert(!el("live-kicker").textContent.includes("无告警"), "no all clear with gaps");
+        delete fault.gaps;
+        await until(() => ledger("120").classList.contains("tone-ok"), "counters back");
+        fault.partial = "120";
+        await until(() => ledger("120").classList.contains("tone-unknown"), "partial minute");
+        delete fault.partial;
+        await until(() => ledger("120").classList.contains("tone-ok"), "full minute");
+        fault.dns = true;
+        await until(() => ledger("120").classList.contains("tone-unknown"), "stale inventory");
+        assert(!el("live-kicker").textContent.includes("无告警") &&
+            !document.querySelector("#node-table .spark") && !ledger("120").textContent.includes("DNS 1"), "no old readings");
+        delete fault.dns;
+        await until(() => ledger("120").classList.contains("tone-ok"), "inventory back");
+
+        // The dialog names the node asked for, even without a snapshot of it.
+        await press(node("120"));
+        await press(op("limit"));
+        el("limit-close").click();
+        fault.lost = "115";
+        await until(() => node("115").classList.contains("tone-unknown"), "115 missing");
+        await press(node("115"));
+        await press(op("limit"));
+        assert(el("limit-title").textContent.includes("115") && el("limit-apply").disabled &&
+            el("limit-status").textContent.includes("读不到"), "limit dialog without data");
+        el("limit-close").click();
+        delete fault.lost;
+        await until(() => node("115").classList.contains("tone-ok"), "115 back");
+
+        fault.otherFleet = true;
+        el("refresh").click();
+        for (let i = 0; i < 6; i++) await tick();
+        await press(node("120"));
+        await press(op("pause"));
+        assert(el("inspector-message").textContent.includes("调度状态待确认") && !el("confirm-rollout").open, "fleet gate");
+        delete fault.otherFleet;
+        el("refresh").click();
+        for (let i = 0; i < 6; i++) await tick();
+
+        // Long aliases never run into the numbers beside them.
+        await press(node("115"));
+        await press(op("rename"));
+        el("alias-input").value = "杭州西湖主力节点";
+        el("alias-save").click();
+        await until(() => node("115").textContent.includes("杭州"), "alias on map");
+        for (const plate of document.querySelectorAll('#topology [data-node="115"]')) {
+            const boxes = [...plate.querySelectorAll("text")].map(n => n.getBBox()).filter(b => b.width);
+            const clash = boxes.some((a, i) => boxes.slice(i + 1).some(b => a.x < b.x + b.width - 1 &&
+                b.x < a.x + a.width - 1 && a.y < b.y + b.height - 4 && b.y < a.y + a.height - 4));
+            assert(!clash, "labels overlap");
+        }
+        const tags = [...document.querySelectorAll("#topology .tag rect")].map(n => n.getBBox());
+        assert(!tags.some((a, i) => tags.slice(i + 1).some(b => a.x < b.x + b.width && b.x < a.x + a.width &&
+            a.y < b.y + b.height && b.y < a.y + a.height)), "flow labels stack");
+
+        op("rename").focus();
+        window.dispatchEvent(new Event("traffic-controls"));
+        assert(document.activeElement === op("rename"), "focus survives redraw");
+
+        await press(node("120"), "Enter");
+        assert(inspected() === "120" && node("120").getAttribute("aria-pressed") === "true", "keyboard select");
+
+        fault.lost = "120";
+        await until(() => title().includes("120 暂无数据"), "missing headline");
+        assert(node("120").classList.contains("tone-unknown") && el("topo-out").textContent === "—", "missing is not zero");
+        delete fault.lost;
+        await until(() => node("120").classList.contains("tone-ok"), "recovered");
+
+        fault.stale = "47";
+        await until(() => title().includes("调度样本不完整"), "stale dispatch");
+        assert(!q("#topology .flow") && el("dispatch-requests").textContent === "—", "no partial totals");
+        const stale = el("dispatch-table").tBodies[0].rows[0];
+        assert(el("dispatch-summary").textContent.includes("尚未齐全") &&
+            [...stale.querySelectorAll("b")].every(b => b.textContent === "—"), "stale front is not counted");
+        delete fault.stale;
+        await until(() => band("47", "115"), "bands return");
+
+        assert(op("limit"), "limit action");
+        await press(op("limit"));
+        assert(el("limit-dialog").open && el("limit-title").textContent.includes("120"), "limit dialog");
+        el("limit-close").click();
+
+        const share = () => el("slider-120").value;
+        const before = share();
+        if (count === 3) {
+            await press(op("pause"));
+            assert(el("inspector-message").textContent.includes("无法") && op("manual") &&
+                !el("confirm-rollout").open && share() === before, "no safe plan");
+        } else {
+            // An unrelated draft survives a cancelled confirmation.
+            el("pause-115").click();
+            await press(op("pause"));
+            for (let i = 0; i < 10 && !el("confirm-rollout").open; i++) await tick();
+            assert(el("confirm-rollout").open && el("confirm-to").textContent.includes("120 · 0%"), "confirm in place");
+            assert(location.hash !== "#allocation-control", "stays on the map");
+            el("refresh").click();
+            await tick();
+            assert(el("confirm-rollout").open, "refresh keeps the dialog");
+            el("rollout-cancel").click();
+            await tick();
+            assert(share() === before && el("slider-115").value === "0", "earlier draft restored");
+            el("reset-draft").click();
+
+            el("auto-enable").click();
+            await tick();
+            await press(op("pause"));
+            assert(el("inspector-message").textContent.includes("自动分流") && !el("confirm-rollout").open, "automatic lock");
+            el("auto-disable").click();
+            await tick();
+
+            await press(op("pause"));
+            for (let i = 0; i < 10 && !el("confirm-rollout").open; i++) await tick();
+            el("rollout-confirm").click();
+            await until(() => node("120").classList.contains("tone-paused"), "paused");
+            const routed = () => q("#inspector .drain-facts li").textContent;
+            await until(() => routed().includes(`✓ 0 / ${count}`), "scheduler drained");
+            fault.stale = "47";
+            await until(() => routed().includes("1 台无数据"), "drain with a stale entry");
+            assert(!routed().includes("✓"), "stale entry is not drained");
+            delete fault.stale;
+        }
+
+        if (count < 10) {
+            el("open-members").click();
+            await tick();
+            el("member-ip").value = "203.0.113.9";
+            el("register-member").click();
+            await tick();
+            el("close-members").click();
+            const id = `e${String(count + 1).padStart(2, "0")}`;
+            assert(el("topo-pending").textContent.includes(id) && el("topo-pending").textContent.includes("环境预检"), "pending row");
+            assert(!node(id), "not routed before commissioning");
+        }
+        await press(op("close"));
+        assert(el("inspector").hidden, "inspector closes");
+        el("refresh").click();
+        await tick();
+        assert(el("inspector").hidden, "stays closed");
+        assert(!violations.length, "CSP " + violations.join(","));
+        assert(document.documentElement.scrollWidth <= innerWidth, "overflow");
+        document.body.textContent = "FLEET_OK";
+    } catch (err) {
+        document.body.textContent = `FLEET_ERROR: ${err.message}`;
+    }
+}
+
 for (const [count, width] of [[3, 1366], [4, 375], [5, 1366], [5, 375], [10, 1366], [10, 375]]) {
     test(`isolated Traffic UI: ${count} entries at ${width}px`, { skip: !process.env.CHROMIUM }, async t => {
-        const html = page(count, exercise, count === 3);
-        const server = createServer((req, res) => {
-            if (req.url !== "/") return res.writeHead(404).end();
-            res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" }).end(html);
-        });
-        await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
-        t.after(() => server.close());
-        const { stdout } = await promisify(execFile)(process.env.CHROMIUM, [
-            "--headless", "--disable-background-networking", "--disable-gpu", "--no-first-run",
-            `--window-size=${width},900`, "--virtual-time-budget=4000", "--dump-dom",
-            `http://127.0.0.1:${server.address().port}/`,
-        ], { timeout: 20000, maxBuffer: 4000000 });
-        assert.equal(stdout.match(/<body>([^<]{1,160})<\/body>/)?.[1], "FLEET_OK");
+        await run(t, page(count, exercise, count === 3), width, 4000);
     });
+}
+for (const count of [3, 5, 10]) {
+    test(`topology states and node actions: ${count} entries`, { skip: !process.env.CHROMIUM }, async t => {
+        await run(t, page(count, topology), 1366, 30000);
+    });
+}
+
+async function run(t, html, width, budget) {
+    const server = createServer((req, res) => {
+        if (req.url !== "/") return res.writeHead(404).end();
+        res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" }).end(html);
+    });
+    await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+    t.after(() => server.close());
+    const { stdout } = await promisify(execFile)(process.env.CHROMIUM, [
+        "--headless", "--disable-background-networking", "--disable-gpu", "--no-first-run",
+        `--window-size=${width},900`, `--virtual-time-budget=${budget}`, "--dump-dom",
+        `http://127.0.0.1:${server.address().port}/`,
+    ], { timeout: 30000, maxBuffer: 4000000 });
+    assert.equal(stdout.match(/<body>([^<]{1,160})<\/body>/)?.[1], "FLEET_OK");
 }

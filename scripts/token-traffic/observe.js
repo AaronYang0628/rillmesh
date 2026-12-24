@@ -10,11 +10,14 @@ let expected = null;
 let previewing = false;
 let publishing = false, unlocked = false, lastWrite = null, confirmation = null;
 let writableConfig = false, viewerOnly = false, lastObservation = 0;
-let fleetRevision = null, nodes = [], addressesByNode = {}, sliders = {}, all47 = {}, colors = {};
+let fleetRevision = null, nodes = [], addressesByNode = {}, sliders = {}, all47 = {};
 const dialog = byId("confirm-rollout");
 const ratio = weights => nodes.map(id => `${nodeName(id)} · ${weights[id]}%`).join(" / ");
 const changes = (from, to) => nodes.filter(id => from[id] !== to[id])
     .map(id => `${nodeName(id)}：${from[id]}% → ${to[id]}%`).join("，");
+// A draft started on the topology is confirmed there. Cancelling puts back
+// whatever was on the DNS page before.
+let inPlaceDraft = null;
 function showPage() {
     const links = [...document.querySelectorAll("#pages a")];
     const hash = location.hash === "#failures" ? "#live" :
@@ -40,11 +43,10 @@ function setFleet(fleet) {
     if (fleet?.revision === fleetRevision) return;
     if (dialog.open) dialog.close();
     if (fleetRevision) byId("rollout-result").textContent = "节点列表已更新，请重新设置分流比例。";
-    expected = lastWrite = confirmation = null;
+    expected = lastWrite = confirmation = inPlaceDraft = null;
     writableConfig = false;
     fleetRevision = fleet?.revision ?? null;
     const entries = fleet?.nodes ?? [];
-    colors = Object.fromEntries(entries.map((n, i) => [n.id, "abcdefghij"[i]]));
     nodes = entries.filter(n => n.dns).map(n => n.id);
     addressesByNode = Object.fromEntries(entries.map(n => [n.id, n.address]));
     all47 = Object.fromEntries(nodes.map(id => [id, id === "47" ? 100 : 0]));
@@ -52,7 +54,7 @@ function setFleet(fleet) {
     byId("sliders").replaceChildren();
     for (const id of nodes.filter(k => k !== "47")) {
         const row = text("div", "");
-        row.className = "weight-edit " + colors[id];
+        row.className = "weight-edit";
         const label = text("label", nodeName(id)), slider = document.createElement("input");
         slider.id = label.htmlFor = "slider-" + id;
         Object.assign(slider, { type: "range", min: 0, max: 99, step: 1, value: 0, disabled: true, oninput: draft });
@@ -64,14 +66,6 @@ function setFleet(fleet) {
         sliders[id] = slider;
         row.append(label, slider, value, pause);
         byId("sliders").append(row);
-    }
-    for (const key of ["allocation", "split"]) {
-        byId(key).querySelector("svg").replaceChildren(...nodes.map(id => {
-            const rect = document.createElementNS("http://www.w3.org/2000/svg", "rect");
-            rect.setAttribute("class", colors[id]);
-            rect.setAttribute("height", "1");
-            return rect;
-        }));
     }
     resetDraft();
 }
@@ -101,11 +95,18 @@ function showNames(fleet, names) {
     }
 }
 
-function labels(container, tag, renderLabel) {
+// One bar per node, all in one colour: the name carries identity.
+function labels(container, tag, renderLabel, shares) {
     byId(container).replaceChildren(...nodes.map((id, i) => {
         const label = text(tag, renderLabel(id, i));
-        label.className = colors[id];
         label.title = addressesByNode[id];
+        if (shares) {
+            const bar = document.createElement("progress");
+            bar.max = 100;
+            bar.value = shares[i];
+            bar.setAttribute("aria-hidden", "true");
+            label.append(bar);
+        }
         return label;
     }));
 }
@@ -117,18 +118,6 @@ function targetWeights() {
         target["47"] -= target[id];
     }
     return target;
-}
-
-function showShares(id, values) {
-    const bar = byId(id);
-    bar.hidden = !values;
-    if (!values) return;
-    let start = 0;
-    bar.querySelectorAll("rect").forEach((r, i) => {
-        r.setAttribute("x", String(start));
-        r.setAttribute("width", String(values[i]));
-        start += values[i];
-    });
 }
 
 function setDraft(current) {
@@ -143,26 +132,62 @@ function resetDraft() {
     setDraft(currentWeights());
 }
 
+// Manual mode only counts when it was reported for the current fleet.
+const manualMode = () => automatic?.enabled === false && automatic.fleet === fleetRevision;
+
+// Why a DNS change cannot be started right now, or null when it can.
+function dnsBlock() {
+    if (viewerOnly) return "只有授权的 Kuma 管理员可以修改分流比例。";
+    if (switching || !automatic || automatic.fleet !== fleetRevision) return "调度状态待确认，请刷新后重试。";
+    if (automatic.enabled !== false) return "自动分流运行中。请先在 DNS 分流页手动接管。";
+    if (!writableConfig || !unlocked || !expected || Date.now() - lastObservation > 360000) return "暂时无法修改 DNS，请刷新后重试。";
+    if (lastWrite) return "DNS 已更新，等待云端回读后才能继续修改。";
+    if (publishing || previewing) return "正在处理上一项修改。";
+    return null;
+}
+
 window.addEventListener("traffic-draft", ({ detail }) => {
-    const message = byId("member-message");
+    const say = detail.report ?? (text => { byId("member-message").textContent = text; });
     const action = detail.enable ? "启用" : "暂停";
     if (automatic?.enabled || switching) {
-        message.textContent = `请先在 DNS 分流页手动接管，再预览${action}方案。`;
+        say(`请先在 DNS 分流页手动接管，再预览${action}方案。`);
         return;
     }
     if (viewerOnly || !writableConfig || !unlocked || !expected || lastWrite || publishing || previewing ||
-        dialog.open || detail.fleet !== fleetRevision || !same(detail.expected, expected) ||
+        automatic?.fleet !== fleetRevision || dialog.open || detail.fleet !== fleetRevision || !same(detail.expected, expected) ||
         Date.now() - lastObservation > 360000) {
-        message.textContent = "现在还不能修改分流比例，请稍后刷新重试。";
+        say("现在还不能修改分流比例，请稍后刷新重试。");
         return;
     }
-    if (!same(expected, targetWeights()) && !confirm(`已有未确认的修改。要改用${action} ${nodeName(detail.id)} 的方案吗？`)) return;
+    const previous = targetWeights();
+    if (!same(expected, previous) && !confirm(`已有未确认的修改。要改用${action} ${nodeName(detail.id)} 的方案吗？`)) return;
     setDraft(detail.target);
-    message.textContent = "";
+    say("");
     byId("preview-result").textContent =
         `${action} ${nodeName(detail.id)} 的方案：${changes(expected, detail.target)}。仅预览，尚未生效。`;
-    location.hash = "allocation-control";
+    if (!detail.inPlace) {
+        if (byId("members").open) byId("members").close();
+        location.hash = "allocation-control";
+        return;
+    }
+    inPlaceDraft = { expected, previous };
+    say("正在预检方案…");
+    ask(detail.target).then(() => {
+        if (dialog.open) return say("");
+        // A preview can pass and the confirmation still be refused.
+        const result = byId("preview-result").textContent || byId("rollout-status").textContent;
+        say(dnsBlock() ?? (result.startsWith("检查通过") ? "状态已变化，未打开确认框。DNS 设置未修改。" : result));
+        discardInPlaceDraft();
+    });
 });
+function discardInPlaceDraft() {
+    if (!inPlaceDraft || publishing) return;
+    const { expected: base, previous } = inPlaceDraft;
+    inPlaceDraft = null;
+    // An older draft only still makes sense against the weights it was based on.
+    if (same(base, currentWeights())) setDraft(previous);
+    else resetDraft();
+}
 
 function rolloutControls() {
     displayAutomation();
@@ -194,16 +219,17 @@ function rolloutControls() {
         dialog.close();
         byId("rollout-result").textContent = "设置或权限已变化，请重新确认。";
     }
+    window.dispatchEvent(new Event("traffic-controls"));
 }
 
 async function ask(target) {
     const from = currentWeights();
-    if (automatic?.enabled !== false || switching || !unlocked || !writableConfig || publishing || previewing || !from || same(from, target) || target["47"] < 1) return;
+    if (!manualMode() || switching || !unlocked || !writableConfig || publishing || previewing || !from || same(from, target) || target["47"] < 1) return;
     const fleet = fleetRevision;
     // Immediately after a confirmed write the snapshot may still be behind.
     // Only emergency rollback may use the publisher's fresher readback.
     if (lastWrite ? !same(target, all47) : !await preview(target)) return;
-    if (automatic?.enabled !== false || switching || !unlocked || !writableConfig || fleetRevision !== fleet || !same(from, currentWeights())) return;
+    if (!manualMode() || switching || !unlocked || !writableConfig || fleetRevision !== fleet || !same(from, currentWeights())) return;
     confirmation = { fleet, expected: from, target, requestId: crypto.randomUUID() };
     byId("confirm-from").textContent = "当前：" + ratio(from);
     byId("confirm-to").textContent = "修改后：" + ratio(target);
@@ -217,13 +243,15 @@ async function ask(target) {
 }
 byId("rollout-apply").onclick = () => ask(targetWeights());
 byId("primary-only").onclick = () => ask(all47);
-byId("rollout-cancel").onclick = () => { confirmation = null; dialog.close(); };
+byId("rollout-cancel").onclick = () => { confirmation = null; dialog.close(); discardInPlaceDraft(); };
 dialog.oncancel = () => { confirmation = null; };
+dialog.addEventListener("close", discardInPlaceDraft);
 byId("rollout-confirm").onclick = async () => {
-    if (!confirmation || automatic?.enabled !== false || switching || !unlocked || !writableConfig || publishing || !same(confirmation.expected, currentWeights())) return;
+    if (!confirmation || !manualMode() || switching || !unlocked || !writableConfig || publishing || !same(confirmation.expected, currentWeights())) return;
     const payload = confirmation;
     const target = payload.target;
     confirmation = null;
+    inPlaceDraft = null;
     dialog.close();
     publishing = true;
     rolloutControls();
@@ -321,6 +349,40 @@ function text(tag, value) {
     return el;
 }
 
+// The DNS page headline: the configured weights, only once DNS answers agree.
+function dnsTitle(config, primary, next, known, latest, confirmed) {
+    const title = byId("dns-title");
+    if (!known) {
+        title.textContent = config?.status === "stale" ? "DNS 采集超时，当前比例未知。" : "暂时读不到 DNS 分流比例。";
+        return;
+    }
+    if (!latest || latest.results.some(r => !r.answers.length)) {
+        title.textContent = "DNS 设置已读取，权威应答尚未核对。";
+        return;
+    }
+    if (!confirmed) {
+        title.textContent = "权威 DNS 应答与当前设置不一致。";
+        return;
+    }
+    if (primary) {
+        title.textContent = `DNS 只返回 ${nodeName("47")}。`;
+        return;
+    }
+    if (!next) {
+        title.textContent = "DNS 设置需要复核。";
+        return;
+    }
+    const active = nodes.filter(id => next[id] > 0).sort((a, b) => next[b] - next[a]);
+    const top = active.filter(id => next[id] === next[active[0]]);
+    if (active.length > 1 && top.length === active.length) {
+        title.textContent = `${active.length} 个节点的 DNS 权重相同。`;
+        return;
+    }
+    const name = text("em", top.map(nodeName).join("、"));
+    name.className = "tone-ok";
+    title.replaceChildren(name, ` 的 DNS 权重最高（${top.length > 1 ? "各 " : ""}${next[top[0]]}%），${active.length} 个节点参与解析。`);
+}
+
 function showConfiguration(config, latest) {
     if (!fleetRevision || (config?.status !== "stale" && config?.fleet !== fleetRevision)) config = null;
     const primary = config?.status === "primary";
@@ -346,8 +408,8 @@ function showConfiguration(config, latest) {
     byId("provider").textContent = primary ? `仅 ${nodeName("47")}` : canary && next ? `加权 ${shares.join(" : ")}` : known ? "需复核" :
         config?.status === "stale" ? "采集超时" : "尚未确认";
     byId("provider").classList.toggle("warn", !primary && !canary);
-    labels("current-shares", "b", (id, i) => `${nodeName(id)} · ${known ? shares[i] + "%" : "—"}`);
-    showShares("allocation", shares);
+    dnsTitle(config, primary, next, known, latest, confirmed);
+    labels("current-shares", "b", (id, i) => `${nodeName(id)} · ${known ? shares[i] + "%" : "—"}`, shares);
     byId("verified").textContent = known ? `AliDNS 读取于 ${time(config.observedAt)}` : "";
     byId("policy").textContent = known ?
         `权重解析${config.weighted === null ? "状态未知" : config.weighted ? "已启用" : "未启用"} · TTL ${config.ttl ?? "—"} 秒` :
@@ -393,9 +455,8 @@ function render({ history, config, fleet, names, trial, primary }) {
     const counts = nodes.map(id => count(addressesByNode[id]));
     const valid = counts.reduce((sum, n) => sum + n, 0);
     const label = (id, n) => `${nodeName(id)} · ${valid ? (100 * n / valid).toFixed(1) + "%" : "—"} (${n})`;
-    labels("sample-shares", "span", (id, i) => label(id, counts[i]));
+    labels("sample-shares", "span", (id, i) => label(id, counts[i]), valid ? counts.map(n => 100 * n / valid) : null);
     byId("count").textContent = `${valid} 个有效样本`;
-    showShares("split", valid ? counts.map(n => 100 * n / valid) : null);
     byId("missing").textContent = `未计入：${samples.length - valid} 次超时、多地址或其他地址应答。`;
     byId("answers").replaceChildren(...latest.results.map(r => {
         const row = document.createElement("div");
@@ -491,6 +552,7 @@ async function refresh() {
     } catch {
         showConfiguration(null, null);
         dispatchPanel.update(null);
+        window.loadPanel.stale();
         releasePanel.refresh(null);
         byId("dns-trial").hidden = true;
         byId("notice").textContent = "暂无新鲜样本。下方如有数据，仅为上一次结果。";

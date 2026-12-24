@@ -2,7 +2,7 @@
 
 // Registry changes and DNS drafts are deliberately independent. Only
 // reservations can be deleted here; installed workers must drain first.
-(() => {
+const membersPanel = (() => {
     const el = id => document.getElementById(id);
     const open = el("open-members"), panel = el("members"), add = el("register-member");
     const ip = el("member-ip"), rate = el("member-mbps"), message = el("member-message");
@@ -52,13 +52,36 @@
     };
     editor.oncancel = event => { if (saving) event.preventDefault(); };
 
+    function announce() {
+        window.dispatchEvent(new CustomEvent("traffic-members", {
+            detail: registry && { pending: registry.pending, jobs: registry.jobs ?? {}, aliases: registry.aliases,
+                label: jobLabel },
+        }));
+    }
+    // Enabling stays limited to fresh, synchronized, dedicated expansion slots.
+    function canEnable(id, weights, hosts) {
+        const d = hosts[id];
+        return !!weights && weights[id] === 0 && id.startsWith("e") && !!d && d.latest.limit === d.totals.originLimit &&
+            Date.now() - d.at >= 0 && Date.now() - d.at < 35000 && weights["47"] > 1;
+    }
+
+    // Ten minutes of complete, synchronized samples without any request.
+    function quietFor(d) {
+        const recent = d?.history.filter(r => d.at - r[0] <= 600000);
+        return recent?.length >= 58 && d.at - d.history[0][0] >= 600000 &&
+            d.at - recent[0][0] >= 580000 && d.totals.originLimit === d.latest.limit &&
+            recent.every((r, i) => [1, 9, 11, 13].every(k => r[k] === 0) &&
+                (!i || r[0] - recent[i - 1][0] <= 20000));
+    }
+
     function draw() {
+        announce();
         if (!current) return;
         const { fleet, weights, hosts } = current;
         const list = el("member-list");
         const busy = Object.values(registry?.jobs ?? {}).some(active);
         clearTimeout(timer);
-        if (busy && !panel.hidden && !saving) timer = setTimeout(refresh, 3000);
+        if (busy && panel.open && !saving) timer = setTimeout(refresh, 3000);
         list.replaceChildren();
         function row(node, status, action, click) {
             const line = document.createElement("div");
@@ -110,16 +133,11 @@
             } else {
                 const d = hosts[id];
                 const active = d && d.totals.originActive !== null ? Math.max(d.latest.active, d.totals.originActive) : null;
-                const recent = d?.history.filter(r => d.at - r[0] <= 600000);
-                const quiet = recent?.length >= 58 && d.at - d.history[0][0] >= 600000 &&
-                    d.at - recent[0][0] >= 580000 && d.totals.originLimit === d.latest.limit &&
-                    recent.every((r, i) => [1, 9, 11, 13].every(k => r[k] === 0) &&
-                        (!i || r[0] - recent[i - 1][0] <= 20000));
+                const quiet = quietFor(d);
                 const actions = row(n, "已暂停分流 · " + (active === null ? "正在确认剩余请求" : active ? `还有 ${active} 个请求正在处理` :
                     d.tcp ? `还有 ${d.tcp} 条连接未结束` :
                     quiet ? "近 10 分钟没有请求，可联系运维检查" : "等待旧地址缓存过期和连接结束"));
-                if (id.startsWith("e") && d && d.latest.limit === d.totals.originLimit &&
-                    Date.now() - d.at >= 0 && Date.now() - d.at < 35000 && weights["47"] > 1) {
+                if (canEnable(id, weights, hosts)) {
                     const start = document.createElement("button");
                     start.textContent = "预览启用 1%";
                     start.disabled = saving || !registry;
@@ -176,7 +194,8 @@
         } catch (err) {
             if (token !== generation) return;
             registry = null;
-            open.hidden = panel.hidden = true;
+            open.hidden = true;
+            panel.close();
             editor.close();
         }
         draw();
@@ -209,7 +228,8 @@
                 return;
             }
             editor.close();
-            message.textContent = err.message === "400" ? "请检查公网 IP 和带宽，并确认这个 IP 没有登记过。" :
+            // A rename started on the topology has no open panel to report in.
+            (panel.open ? message : el("rollout-result")).textContent = err.message === "400" ? "请检查公网 IP 和带宽，并确认这个 IP 没有登记过。" :
                 err.message === "409" ? "节点列表已更新或数量已达上限，请刷新后查看。" : "暂时无法确认结果，请刷新查看节点列表。";
             registry = null;
         } finally {
@@ -217,8 +237,9 @@
             if (registry) draw(); else await refresh();
         }
     }
-    open.onclick = () => { panel.hidden = !panel.hidden; if (!panel.hidden) refresh(); };
-    el("close-members").onclick = () => { panel.hidden = true; clearTimeout(timer); };
+    open.onclick = () => { panel.showModal(); refresh(); };
+    el("close-members").onclick = () => panel.close();
+    panel.addEventListener("close", () => clearTimeout(timer));
     add.onclick = () => {
         if (!ip.value.trim() || !Number.isInteger(rate.valueAsNumber) || !rate.checkValidity()) {
             message.textContent = "请填写公网 IPv4 和整数带宽。";
@@ -230,11 +251,23 @@
         if (current?.fleet.revision !== detail?.fleet.revision) {
             generation++;
             registry = null;
-            panel.hidden = open.hidden = true;
+            open.hidden = true;
+            panel.close();
             editor.close();
             message.textContent = "";
         }
         current = detail;
+        if (!registry) announce();
         refresh();
     });
+    return {
+        canEnable,
+        quietFor,
+        open: () => open.onclick(),
+        canRename: () => !!registry,
+        rename(id) {
+            const node = current?.fleet.nodes.find(n => n.id === id);
+            if (registry && node) editName(node);
+        },
+    };
 })();

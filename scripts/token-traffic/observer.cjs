@@ -60,6 +60,7 @@ function assets() {
         ["/traffic/load.js", "load.js", "text/javascript"],
         ["/traffic/dispatch.js", "dispatch.js", "text/javascript"],
         ["/traffic/release.js", "release.js", "text/javascript"],
+        ["/traffic/console.css", "console.css", "text/css"],
         ["/traffic/panel.css", "panel.css", "text/css"],
         ["/traffic/lab/", "index.html", "text/html"],
         ["/traffic/lab/panel.css", "panel.css", "text/css"],

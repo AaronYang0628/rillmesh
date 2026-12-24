@@ -1,7 +1,7 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const { front } = require("./dispatch.cjs");
-const { distribution, balance } = require("./dispatch.js");
+const { balance } = require("./dispatch.js");
 const { projectRelease } = require("./release.cjs");
 
 const ids = ["47", "115", "120"];
@@ -59,23 +59,4 @@ test("scheduler projection binds the front, fleet and registered worker set", ()
         { windows: { 5: { ...row.windows[5], nodes: {} } } }]) {
         assert.throws(() => front({ ...row, ...bad }, fleet, "47", now));
     }
-});
-
-test("only compressed uploads contribute to shares; gaps and zero volume never fabricate balance", () => {
-    const hosts = map(id => ({
-        at: now, latest: { active: 1, limit: 24 }, totals: { originActive: 2, originLimit: 24 },
-        history: Array.from({ length: 30 }, (_, i) => [now - (29 - i) * 10000, id === "47" ? 200 : 10,
-            id === "120" ? 2 : 1, 0, 0, 0, 0, 0, 1, 1, 24, 0, 0, 0, 0, 0]),
-    }));
-    const result = () => distribution(ids, hosts, 5);
-    assert.deepEqual(result().rows.map(r => r.share), [25, 25, 50]);
-    assert.equal(result().rows[0].busy, "2/24");
-    hosts["47"].history[15][2] = null;
-    assert.equal(result().total, null);
-    assert(result().rows.every(r => r.share === null));
-    for (const host of Object.values(hosts)) for (const point of host.history) point[2] = 0;
-    assert.equal(result().total, 0);
-    assert(result().rows.every(r => r.share === null));
-    hosts["115"].history.splice(10, 3);
-    assert.equal(result().total, null);
 });

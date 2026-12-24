@@ -1,12 +1,12 @@
 # RillMesh · 网关集群
 
-仅做视觉改版请先读 [UI 交接指南](../../docs/ui-handoff.md)，从 `observe.html` 和 `panel.css` 开始，用五节点离线预览验收。
+仅做视觉改版请先读 [UI 交接指南](../../docs/ui-handoff.md)，从 `observe.html` 和 `console.css` 开始，用五节点离线预览验收。
 
 从[线上面板](https://rillmesh.72602.space/)查看五个公网入口的流量、并发、异常和跨机调度。独立 Ingress 和 Node.js 后端复用 Uptime Kuma 登录。只改页面或接口时，直接看[部署](#部署)。本文中的私有仓库均指 RillMesh；Kuma 及登录交接路由见[集群手册](https://ops.docs.72602.space/installation/monitor/uptimekuma/)。
 
 ## 从哪里开始
 
-四个独立视图保留原有链接。`#dispatch` 默认按请求数对比入口与执行分布，另有压缩上传、矩阵与异常。`#live` 查看负载、并发与节点管理。`#releases` 显示最近一次全池演练回执。`#allocation-control` 集中管理 DNS。旧的单次访问验收和逐分钟解析流水不再占用面板。
+四个独立视图保留原有链接。`#dispatch` 是流量拓扑，调度矩阵和排队异常是同页的另两个标签。`#live` 一台节点一行对比负载，点节点看单机详情、异常记录和并发。窗口宽于 900px、高于 559px 时整页一屏显示，长列表在自己的区域内滚动。`#releases` 显示最近一次全池演练回执。`#allocation-control` 集中管理 DNS。旧的单次访问验收和逐分钟解析流水不再占用面板。
 
 `GET /release.json` 仅对已登录会话开放。后端从只读快照目录读取 `rillmesh-release.json`，核对清单、阶段及全量节点，过滤进程号和原始摘要。超过 24 小时标记历史；数据缺失、清单变化或回执有误展示未知。更新的 `rillmesh-versions.json` 仅在清单、目标版本相同时用于展示运行差异。两种快照独立计时。分发入口仅在[运维 CLI](../../docs/cli.md)，面板没有远程执行权限。
 
@@ -25,7 +25,7 @@
 
 | 要查什么 | 先读哪里 | 在哪里运行 |
 |---|---|---|
-| 页面、矩阵、图表 | `observe.html`、`observe.js`、`dispatch.js`、`load.js`、`panel.css` | 浏览器；`#dispatch` 是页面锚点，数据请求走 `/traffic/dispatch.json` |
+| 页面、矩阵、图表 | `observe.html`、`observe.js`、`dispatch.js`、`load.js`、`console.css` | 浏览器；`#dispatch` 是页面锚点，数据请求走 `/traffic/dispatch.json` |
 | HTTP 路由、认证、数据过滤 | `observer.cjs`、`auth.cjs`、`dispatch.cjs`、`load.cjs`、`fleet.cjs` | `monitor/uptime-traffic` 单副本，监听 8080 |
 | DNS、并发、节点管理 | `control.cjs` → 私有仓库 `services/token-secondary/control/`、`services/token-fleet/` | Pod 校验会话、权限和输入，再由 `72602-minipc` 上的服务校验并执行；Pod 没有云密钥 |
 | 数据缺失、延迟 | 私有仓库 `services/uptime-traffic/`、`services/token-fleet/slb_observe.py` | `72602-minipc` 的 timer 和 systemd 服务写入快照 |
@@ -82,7 +82,7 @@ CHROMIUM="$(command -v chromium)" node --test scripts/token-traffic/*.test.cjs
 
 `/traffic/#dispatch` 为只读监测，选择 5、15、20 或 60 分钟：
 
-- 流量分布使用网关 `encoded` 的区间增量，展示已完成压缩上传的处理份额。它不含健康探针，也不包含小请求、未压缩请求或响应字节。整机出站含私网流量，当前 DNS 权重不是历史请求占比。缺失整个窗口或重启导致增量未知时不计算全池占比。
+- 拓扑按调度器计数展示入口收到和实际执行的请求。整机出站含私网流量，当前 DNS 权重不是历史请求占比。缺任一台的样本时不计算全池合计。
 - 调度矩阵按入口行、执行节点列展示最终分配数和在途量。五行均为生产观测，包含显式经调度器的检查，不含绕过调度器的直连请求。调度器内部独立 `GET /health` 探针不增加分配数。矩阵为零并不表示没有公网流量。
 - 排队与异常展示推送年龄、候选就绪数、排队、改派、调度拒绝、后端 503 和传输失败。改派计在原候选，最终分配只计一次。采集刚启动、进程重启或断采后按实际覆盖时长显示。
 

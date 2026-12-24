@@ -24,6 +24,7 @@ configMapGenerator:
       - observe.js
       - nav.js
       - index.html
+      - console.css
       - panel.css
       - panel.js
       - simulation.js

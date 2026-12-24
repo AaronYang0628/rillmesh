@@ -21,7 +21,8 @@ echo "$preview/5.html"
 | 位置（相对 `scripts/token-traffic/`） | 用途 |
 |---|---|
 | [observe.html](../scripts/token-traffic/observe.html) | 四个视图、导航、表单与确认框。保留现有 `id`、`data-*`、标签关联和脚本顺序。 |
-| [panel.css](../scripts/token-traffic/panel.css) | 首选修改点。与模拟器共享；面板专属样式可沿用 `body:has(#pages)` 限定范围。 |
+| [console.css](../scripts/token-traffic/console.css) | 管理面样式，首选修改点。每个节点只用一种颜色表示状态：青色正常、红色告警、灰色暂停或无数据。 |
+| [panel.css](../scripts/token-traffic/panel.css) | 只给 `/lab/` 模拟器使用。 |
 | [dispatch.js](../scripts/token-traffic/dispatch.js)、[load.js](../scripts/token-traffic/load.js)、[release.js](../scripts/token-traffic/release.js) | 表格、图表、回执行由 JS 动态生成。先看最终 DOM；确需改 JS 时只调整渲染标记和样式类。 |
 | [observe.js](../scripts/token-traffic/observe.js)、[members.js](../scripts/token-traffic/members.js) | 路由、刷新、DNS 草稿和节点管理。保留事件、权限、请求与确认时机。 |
 | [fleet-demo.cjs](../scripts/token-traffic/fleet-demo.cjs) | 按原始 HTML 匹配样式链接、`defer` 脚本、`#live` 和 Kuma 链接；调整结构时检查离线预览是否仍完整。 |
@@ -32,14 +33,14 @@ echo "$preview/5.html"
 
 | 视图 | 优先让运维人员看清 | 必须保留的区别 |
 |---|---|---|
-| `#dispatch` 集群概览 | 哪个入口接得多、哪台实际处理得多、是否排队或报错 | 入口 ≠ 执行；DNS 权重 ≠ 请求占比；压缩上传只算已压缩请求。矩阵行是入口、列是执行节点。 |
-| `#live` 节点监测 | 从全池比较定位到单机，阅读趋势、并发和异常区间 | 整机出站含私网；共享站点连接数不是模型并发。保留 `#failures`、别名、节点管理和并发确认。 |
+| `#dispatch` 实时拓扑 | 流量从哪个入口进、由哪台处理、哪个节点要处理；拓扑图在 `dispatch.js` 的 `topologyPanel()` | 入口 ≠ 执行；DNS 权重 ≠ 请求占比。矩阵行是入口、列是执行节点。 |
+| `#live` 节点监测 | 总览一台节点一行（`#node-table`），同一时间轴的小曲线；点节点进单机页看异常区间和并发 | 整机出站含私网；共享站点连接数不是模型并发。保留 `#failures`、别名、节点管理和并发确认。 |
 | `#releases` 版本与演练 | 目标版本、差异组件、配对、回退复验与各自时间 | 演练通过不代表生产已升级；主机加载新配置不代表旧进程已退出。这里仅供查看。 |
 | `#allocation-control` DNS 分流 | 当前值、草稿、预检、确认及云端回读 | 自动与手动、预览与生效要能一眼分清。保留主入口下限、禁用状态、二次确认与取消。 |
 
 ## 验收与交付
 
-1. 在 `1366px` 和 `375px` 下切换四个视图，检查长中文别名、十节点矩阵、趋势图、弹窗和刷新。整页不得横向溢出；宽表可在自己的容器内滚动。
+1. 在 `1366×650`、`1920×950` 和 `375px` 宽下切换四个视图及页内标签，检查长中文别名、十节点矩阵、趋势图、弹窗和刷新。桌面尺寸下页面本身不出现滚动条；长列表和宽表在自己的容器内滚动（滚动条悬停时才显示）。任何尺寸都不得整页横向溢出。
 2. 让键盘焦点、选中、禁用、警告和危险操作清楚可辨，不能只靠颜色。保留 `[hidden]`、`aria-current`、`aria-pressed` 和 `role="status"`。缺失/过期数据不能显示为 0 或健康。
 3. 只在离线预览操作草稿、别名、切换模式与取消确认。上线入口是 `https://rillmesh.72602.space/`；旧站 `/traffic/` 负责登录交接，不要用真实写操作验收外观。
 4. 运行已有测试。浏览器用例需 Chromium，三节点演练需要 Go 1.25+ 和可用的 Go 模块缓存；登录交接用例另需 OpenSSL。检查 `skipped`，缺浏览器时不要声称已做移动端验证。

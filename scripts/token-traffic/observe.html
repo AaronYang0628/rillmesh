@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>RillMesh · 网关集群</title>
-  <link rel="stylesheet" href="panel.css">
+  <link rel="stylesheet" href="console.css">
   <script src="capacity.js" defer></script>
   <script src="members.js" defer></script>
   <script src="dispatch.js" defer></script>
@@ -14,49 +14,52 @@
 </head>
 <body>
   <header>
-    <div class="wrap row">
-      <div class="brand"><svg width="34" height="34" viewBox="0 0 34 34" aria-hidden="true">
-        <path d="M4 6C15 6 14 27 30 27M4 17H30M4 28C15 28 14 7 30 7" stroke="currentColor" stroke-width="3" fill="none" stroke-linecap="round"/>
-      </svg>RillMesh <span id="domain">token.72602.space</span></div>
-      <div class="brand"><a href="https://uptime.72602.space/dashboard">Uptime Kuma</a><strong class="badge" id="routing-badge">生产 · DNS 分流</strong></div>
-    </div>
-  </header>
-  <main class="wrap">
-    <div class="row heading">
+    <div class="wrap masthead">
+      <div class="brand"><span class="brand-mark" aria-hidden="true"></span><b>RillMesh</b><span class="brand-sub">流量控制台</span><span id="domain">token.72602.space</span></div>
       <nav id="pages" aria-label="集群视图">
-        <a href="#dispatch">集群概览</a><a href="#live">节点监测</a>
+        <a href="#dispatch">实时拓扑</a><a href="#live">节点监测</a>
         <a href="#releases">版本与演练</a><a href="#allocation-control">DNS 分流</a>
       </nav>
-      <div class="tools refresh-tools">
+      <div class="mast-actions">
         <small id="asof"></small>
         <label class="refresh-switch">
           <input type="checkbox" role="switch" id="auto-refresh" checked>
           自动刷新 60s
         </label>
         <button id="refresh">刷新</button>
+        <strong class="badge" id="routing-badge">生产 · DNS 分流</strong>
+        <a href="https://uptime.72602.space/dashboard">Uptime Kuma</a>
+        <button id="open-members" class="primary" hidden>＋ 接入节点</button>
       </div>
     </div>
+  </header>
+  <main class="wrap">
     <p id="notice" role="status">正在读取集群快照…</p>
-    <div data-page="allocation-control" id="automation-wrap" hidden>
-    <section id="automation" hidden>
-      <div class="row">
-        <h2>自动 DNS 分流</h2>
-        <strong id="automation-status" class="badge">正在读取</strong>
-        <div class="tools">
-          <button id="auto-enable" class="primary" disabled>开启自动分流</button>
-          <button id="auto-disable" disabled>手动接管</button>
+    <p id="rollout-result" role="status"></p>
+    <section id="dispatch" data-page="dispatch" data-tab="map">
+      <div class="hero">
+        <div class="hero-story">
+          <h1 id="hero-title">正在读取集群状态…</h1>
+          <p class="hero-kicker" id="hero-kicker">状态读取中</p>
+          <p class="hero-deck" id="hero-deck"></p>
+        </div>
+        <div class="hero-figures">
+          <div><small id="dispatch-requests-label">调度请求</small><b id="dispatch-requests">—</b></div>
+          <div><small>跨机处理</small><b id="dispatch-remote">—</b></div>
+          <div><small>整机出站 Mbps · 含私网</small><b id="topo-out">—</b></div>
+          <div><small>调度器在途</small><b id="dispatch-inflight">—</b></div>
+          <div><small>调度拒绝</small><b id="dispatch-rejects">—</b></div>
         </div>
       </div>
-      <p id="automation-reason"></p>
-      <p id="automation-feedback" role="status"></p>
-      <small>按持续负载小幅调整比例。故障节点恢复后逐步接回流量，手动暂停的节点保持暂停。手动接管会保留当前比例。</small>
-      <details><summary>最近的调度记录</summary><ol id="automation-history"></ol></details>
-    </section>
-    </div>
-    <section id="dispatch" data-page="dispatch">
-      <div class="row">
-        <div class="tools"><h2>请求调度</h2><strong class="badge" id="dispatch-mode">读取中</strong></div>
+      <div class="row bar">
+        <div role="group" aria-label="拓扑页视图" class="dispatch-views">
+          <button data-dispatch="map" aria-pressed="true">流量拓扑</button>
+          <button data-dispatch="matrix" aria-pressed="false">调度矩阵</button>
+          <button data-dispatch="errors" aria-pressed="false">排队与异常</button>
+        </div>
         <div class="tools">
+          <small id="dispatch-ready"></small>
+          <strong class="badge" id="dispatch-mode">读取中</strong>
           <small id="dispatch-time"></small>
           <select id="dispatch-window" aria-label="请求分布统计周期">
             <option value="5">近 5 分钟</option><option value="15">近 15 分钟</option>
@@ -64,38 +67,45 @@
           </select>
         </div>
       </div>
-      <div class="mesh-kpis">
-        <div><small>调度请求</small><b id="dispatch-requests">—</b></div>
-        <div><small>跨机处理</small><b id="dispatch-remote">—</b></div>
-        <div><small>当前在途</small><b id="dispatch-inflight">—</b></div>
-        <div><small>调度拒绝</small><b id="dispatch-rejects">—</b></div>
-      </div>
-      <div class="row dispatch-switch">
-        <div role="group" aria-label="请求监测视图" class="dispatch-views">
-          <button data-dispatch="balance" aria-pressed="true">入口与执行</button>
-          <button data-dispatch="volume" aria-pressed="false">压缩上传</button>
-          <button data-dispatch="matrix" aria-pressed="false">调度矩阵</button>
-          <button data-dispatch="errors" aria-pressed="false">排队与异常</button>
+      <div class="stage view-map">
+        <div class="map-column">
+          <p id="topo-note" class="metrics-note" role="status"></p>
+          <div class="topo-scroll" tabindex="0" role="region" aria-label="流量拓扑">
+            <div id="topology"></div>
+          </div>
+          <ul id="topo-pending" aria-label="接入中的节点"></ul>
+          <ul class="topo-legend" aria-label="图例">
+            <li class="key-ok">● 正常</li><li class="key-alert">▲ 告警</li><li class="key-idle">○ 暂停或无数据</li>
+            <li>流带粗细 = 请求次数 · 虚线为 DNS 解析分配，不经代理</li>
+          </ul>
         </div>
-        <small id="dispatch-ready"></small>
+        <aside id="inspector" aria-label="节点检查" hidden></aside>
       </div>
-      <p id="dispatch-summary" role="status">正在汇总请求分布…</p>
-      <div class="dispatch-scroll" tabindex="0" role="region" aria-label="请求监测数据">
-        <table id="dispatch-table"></table>
+      <div class="stage view-table">
+        <p id="dispatch-summary" role="status">正在汇总请求分布…</p>
+        <div class="dispatch-scroll" tabindex="0" role="region" aria-label="请求监测数据">
+          <table id="dispatch-table"></table>
+        </div>
+        <p class="metrics-note" id="dispatch-note"></p>
       </div>
-      <p class="metrics-note" id="dispatch-note"></p>
     </section>
     <section id="releases" data-page="releases" hidden>
-      <div class="row"><h2>版本与回退演练</h2><strong class="badge locked" id="release-phase">等待回执</strong></div>
-      <p id="release-time" class="metrics-note"></p>
-      <div id="release-body" hidden>
-        <div class="mesh-kpis">
+      <div class="hero">
+        <div class="hero-story">
+          <h1 id="release-title">版本与回退演练</h1>
+          <p class="hero-kicker" id="release-phase">等待回执</p>
+          <p class="hero-deck" id="release-time"></p>
+        </div>
+        <div class="hero-figures" id="release-figures" hidden>
           <div><small>目标版本</small><b id="release-rev"></b></div>
           <div><small>运行版本一致</small><b id="release-match"></b></div>
           <div><small>边缘与回源配对</small><b id="release-pairs"></b></div>
           <div><small>回退复验通过</small><b id="release-done"></b></div>
         </div>
-        <div id="release-list"></div>
+      </div>
+      <div class="stage" id="release-body" hidden>
+        <div class="release-row release-head" aria-hidden="true"><span>节点</span><span>运行版本（按文件 SHA-256 比对）</span><span>边缘与回源</span><span>演练结果</span></div>
+        <div id="release-list" tabindex="0" role="region" aria-label="各节点演练结果"></div>
         <p id="release-host"></p>
         <p class="metrics-note">差异按运行文件 SHA-256 比对。演练只切换隔离目录内的文件，未升级生产进程。主入口由共享 HAProxy 接入。</p>
       </div>
@@ -106,7 +116,7 @@
       </details>
     </section>
     <section id="live" data-page="live" hidden>
-      <div class="row">
+      <div class="row bar node-bar">
         <div class="load-tabs" role="group" aria-label="负载视图">
           <button data-view="compare" aria-pressed="true">全部节点</button>
         </div>
@@ -131,48 +141,54 @@
         <button id="incident-more" hidden>加载更多</button>
         <p class="metrics-note">约 10 秒一个区间，两端可能记录同一请求。候选 ID 来自共享 Ingress 同期唯一匹配的异常，不能确认经过了该节点。忽略 HTTP 400，保留 499。入口压缩失败暂无独立计数。</p>
       </details>
-      <div id="comparison">
-        <div class="row trend-title">
-          <h2>压缩节点负载</h2>
+      <div class="stage" id="comparison">
+        <div class="hero">
+          <div class="hero-story">
+            <h1 id="live-title">正在收集负载数据…</h1>
+            <p class="hero-kicker" id="live-kicker">状态读取中</p>
+            <p class="hero-deck" id="capacity-plan" role="status"></p>
+          </div>
+          <div class="hero-figures" id="pool-pressure"></div>
+        </div>
+        <div class="row bar">
+          <small id="pressure-period"></small>
           <div class="tools">
-            <small id="pressure-period"></small>
-            <button id="open-weights">查看分流比例</button>
-            <button id="open-members" hidden>管理节点</button>
-          </div>
-        </div>
-        <div id="pool-pressure" class="load-grid"></div>
-        <p class="metrics-note" id="pool-note"></p>
-        <div id="members" hidden>
-          <div class="row"><h3>节点管理</h3><button id="close-members">收起</button></div>
-          <p class="metrics-note">登记 → 环境预检 → 一键部署 → 健康验收 → 启用分流。部署后先验证，不会自动修改 DNS。</p>
-          <div id="member-list"></div>
-          <div class="row" id="member-add">
-            <label>公网 IPv4 <input id="member-ip" type="text" inputmode="decimal" maxlength="15" placeholder="新 ECS 公网 IP"></label>
-            <label>带宽 Mbps <input id="member-mbps" type="number" value="3" min="1" max="10000" step="1"></label>
-            <button class="primary" id="register-member" disabled>登记新节点</button>
-          </div>
-          <p id="member-message" role="status"></p>
-          <small>新机需要运维绑定 SSH 别名、主机指纹及安装包。健康验收后，完成正式清单及 DNS 记录绑定才能预览启用。移除节点请先暂停分流，等待旧连接结束。</small>
-        </div>
-        <div id="fleet-summary" class="metrics-note"></div>
-        <div id="capacity-plan" class="metrics-note" role="status"></div>
-        <p id="dns-trial" class="metrics-note" hidden></p>
-        <div class="compare-cards"></div>
-        <div class="row trend-title">
-          <h3>整机趋势 <small id="compare-range"></small></h3>
-          <div class="legend"><span class="legend" id="host-legend"></span>
-            <select id="compare-window" aria-label="对比时间范围">
+            <small id="compare-range"></small>
+            <select id="compare-window" aria-label="趋势时间范围">
               <option value="5">近 5 分钟</option>
               <option value="15" selected>近 15 分钟</option>
               <option value="60">近 1 小时</option>
             </select>
+            <details class="notes"><summary>口径说明</summary><div>
+              <p class="metrics-note" id="pool-note"></p>
+              <p class="metrics-note" id="fleet-summary"></p>
+              <p id="dns-trial" class="metrics-note" hidden></p>
+              <p class="metrics-note">点节点名查看单机详情、异常记录和并发设置。整机指标包含机器上的所有服务；<span data-primary>主入口</span> 为共享 Web 入口，443 连接数不能换算成 Sub2API 请求量。</p>
+            </div></details>
+            <button id="open-weights">查看分流比例</button>
           </div>
         </div>
-        <div id="compare-plots" class="load-plots"></div>
-        <p class="metrics-note">整机指标包含机器上的所有服务。<span data-primary>主入口</span> 为共享 Web 入口，443 连接数不能换算成 Sub2API 请求量。请切换至单机页查看各自的入口指标。</p>
+        <div class="node-scroll" tabindex="0" role="region" aria-label="节点负载">
+          <table id="node-table" aria-label="节点负载">
+            <thead>
+              <tr>
+                <th scope="col">节点</th>
+                <th scope="col">出站 Mbps<small>整机 · 线顶或虚线为标称带宽</small></th>
+                <th scope="col">入站 Mbps<small id="inbound-scale"></small></th>
+                <th scope="col">网关并发<small>线顶或虚线为上限</small></th>
+                <th scope="col">整机 CPU<small>线顶 100%</small></th>
+                <th scope="col">可用内存<small>线顶为总内存</small></th>
+                <th scope="col">近 1 分钟请求<small>本节点网关</small></th>
+                <th scope="col">异常<small id="failure-scale">进程启动后累计</small></th>
+              </tr>
+            </thead>
+          </table>
+        </div>
       </div>
-      <div id="metric-body" hidden>
-        <div class="row trend-title"><h2 id="metric-title"></h2></div>
+      <div class="stage" id="metric-body" hidden>
+        <div class="node-left">
+        <div class="row trend-title"><h2 id="metric-title"></h2><button id="open-limit" type="button" hidden>调整并发上限</button></div>
+        <p id="metric-facts"></p>
         <p id="metric-scope" class="metrics-note"></p>
         <h3 id="web-caption" hidden></h3>
         <div class="load-grid" id="web-counters" hidden>
@@ -191,6 +207,102 @@
           <div><small>上游 HTTP 5xx</small><b id="metric-upstream"></b><small>仅回源端收到的上游响应</small></div>
           <div><small>解压校验失败</small><b id="metric-invalid"></b><small>无效压缩正文</small></div>
         </div>
+        <div class="load-grid">
+          <div><small>整机可用内存</small><b id="metric-memory"></b><small id="metric-capacity"></small></div>
+          <div><small id="metric-process"></small><b id="metric-edge"></b><small id="metric-edge-limit"></small></div>
+          <div><small>整机 CPU 使用率</small><b id="metric-cpu"></b><small id="metric-load"></small></div>
+          <div><small>整机出站（含私网）</small><b id="metric-tx"></b><small id="metric-rx"></small></div>
+        </div>
+        </div>
+        <div class="node-right">
+        <div class="row trend-title"><h3>最近一小时 · 网关活动</h3><small id="metric-range"></small></div>
+        <div class="load-plots">
+          <div><small id="req-label"></small><svg viewBox="0 0 480 72" preserveAspectRatio="none" role="img" aria-labelledby="req-label"><path id="req-path" stroke="currentColor" stroke-width="2" fill="none"/></svg></div>
+          <div><small id="mem-label"></small><svg viewBox="0 0 480 72" preserveAspectRatio="none" role="img" aria-label="网关内存占用"><path id="mem-path" stroke="currentColor" stroke-width="2" fill="none"/></svg></div>
+        </div>
+        <div class="load-plots" id="relay-plots" hidden></div>
+        <p id="metric-detail"></p>
+        <p id="metric-bytes"></p>
+        <details id="metric-activity">
+          <summary id="metric-activity-title">最近的请求活动（按约 10 秒汇总）</summary>
+          <ol id="metric-events"></ol>
+        </details>
+        <p class="metrics-note" id="metric-note"></p>
+        </div>
+      </div>
+    </section>
+    <div id="allocation-control" data-page="allocation-control" hidden>
+      <div class="hero">
+        <div class="hero-story">
+          <h1 id="dns-title">正在读取 DNS 分流…</h1>
+          <p class="hero-kicker">权威 DNS 分配入口，不代理请求</p>
+          <p class="hero-deck"><span id="policy"></span><span id="verified"></span><span class="warn" id="drift" role="alert"></span></p>
+        </div>
+        <div class="hero-figures">
+          <div><small>分流方式</small><b id="provider">正在读取</b></div>
+          <div><small>DNS 检查</small><b id="consistency">—</b></div>
+        </div>
+      </div>
+      <div class="stage dns-grid">
+        <section id="weights">
+          <div class="row"><h2>调整分流比例</h2><strong class="badge locked" id="control-state">正在检查</strong></div>
+          <p id="reason">拖动滑块分配比例，剩余部分给 <span data-primary>主入口</span>（至少 1%）。设为 0% 可暂停，调高比例即可恢复。确认前不会生效。</p>
+          <div id="sliders"></div>
+          <div class="row"><b id="draft">—</b><button id="reset-draft" disabled>撤销修改</button></div>
+          <div class="pair"><button id="preview" disabled>检查方案</button><button id="rollout-apply" class="primary" disabled>下一步：确认修改</button></div>
+          <p id="preview-result" role="status"></p>
+          <button id="primary-only" class="wide" disabled>全部切回 <span data-primary>主入口</span></button>
+          <p id="rollout-status">正在检查能否修改…</p>
+        </section>
+        <div class="dns-column">
+          <section id="current-dns">
+            <h2>当前 DNS 分流比例</h2>
+            <div class="measure">
+              <div class="share-list" id="current-shares"></div>
+            </div>
+          </section>
+          <div id="automation-wrap">
+            <section id="automation" hidden>
+              <div class="row"><h2>自动 DNS 分流</h2><strong id="automation-status" class="badge">正在读取</strong></div>
+              <p id="automation-reason"></p>
+              <div class="pair"><button id="auto-enable" class="primary" disabled>开启自动分流</button><button id="auto-disable" disabled>手动接管</button></div>
+              <p id="automation-feedback" role="status"></p>
+              <small>按持续负载小幅调整比例。故障节点恢复后逐步接回流量，手动暂停的节点保持暂停。手动接管会保留当前比例。</small>
+              <details><summary>最近的调度记录</summary><ol id="automation-history"></ol></details>
+            </section>
+          </div>
+        </div>
+        <div class="dns-column">
+          <section>
+            <div class="row"><h2>最新解析</h2><span id="state" class="badge"></span></div>
+            <p id="addresses">—</p>
+            <div class="measure">
+              <div class="row"><h3>最近一小时 · 单地址应答占比</h3><small id="count"></small></div>
+              <div class="share-list" id="sample-shares"></div>
+            </div>
+            <p class="metrics-note" id="missing"></p>
+            <p class="metrics-note">DNS 应答比例不代表业务请求量。<span data-primary>主入口</span> 的全站 443 连接数不能用于计算各入口的 Token 请求占比。</p>
+          </section>
+          <section>
+            <div class="row"><h2>权威 DNS</h2><small>耗时仅指 DNS 查询</small></div>
+            <div id="answers"></div>
+          </section>
+        </div>
+      </div>
+    </div>
+        <dialog id="members" aria-labelledby="members-heading">
+          <div class="row"><h2 id="members-heading">节点管理</h2><button id="close-members">收起</button></div>
+          <p class="metrics-note">登记 → 环境预检 → 一键部署 → 健康验收 → 启用分流。部署后先验证，不会自动修改 DNS。</p>
+          <div id="member-list"></div>
+          <div class="row" id="member-add">
+            <label>公网 IPv4 <input id="member-ip" type="text" inputmode="decimal" maxlength="15" placeholder="新 ECS 公网 IP"></label>
+            <label>带宽 Mbps <input id="member-mbps" type="number" value="3" min="1" max="10000" step="1"></label>
+            <button class="primary" id="register-member" disabled>登记新节点</button>
+          </div>
+          <p id="member-message" role="status"></p>
+          <small>新机需要运维绑定 SSH 别名、主机指纹及安装包。健康验收后，完成正式清单及 DNS 记录绑定才能预览启用。移除节点请先暂停分流，等待旧连接结束。</small>
+        </dialog>
+  <dialog id="limit-dialog" aria-labelledby="limit-title">
         <div id="limit-panel" hidden>
           <div class="row">
             <div><h3 id="limit-title">并发管理</h3><p id="limit-status"></p></div>
@@ -203,55 +315,8 @@
           <p id="limit-result" role="status"></p>
           <small>调低上限不会中断请求。等处理中的请求数低于新上限，节点就会接收新请求。重启后保留设置。</small>
         </div>
-        <div class="load-grid">
-          <div><small>整机可用内存</small><b id="metric-memory"></b><small id="metric-capacity"></small></div>
-          <div><small id="metric-process"></small><b id="metric-edge"></b><small id="metric-edge-limit"></small></div>
-          <div><small>整机 CPU 使用率</small><b id="metric-cpu"></b><small id="metric-load"></small></div>
-          <div><small>整机出站（含私网）</small><b id="metric-tx"></b><small id="metric-rx"></small></div>
-        </div>
-        <div class="row trend-title"><h3>最近一小时 · 网关活动</h3><small id="metric-range"></small></div>
-        <div class="load-plots">
-          <div><small class="a" id="req-label"></small><svg viewBox="0 0 480 72" preserveAspectRatio="none" role="img" aria-labelledby="req-label"><path id="req-path" stroke="currentColor" stroke-width="2" fill="none"/></svg></div>
-          <div><small class="b" id="mem-label"></small><svg viewBox="0 0 480 72" preserveAspectRatio="none" role="img" aria-label="网关内存占用"><path id="mem-path" stroke="currentColor" stroke-width="2" fill="none"/></svg></div>
-        </div>
-        <div class="load-plots" id="relay-plots" hidden></div>
-        <p id="metric-detail"></p>
-        <p id="metric-bytes"></p>
-        <details id="metric-activity">
-          <summary id="metric-activity-title">最近的请求活动（按约 10 秒汇总）</summary>
-          <ol id="metric-events"></ol>
-        </details>
-        <p class="metrics-note" id="metric-note"></p>
-      </div>
-    </section>
-    <div data-page="allocation-control" hidden>
-    <div class="layout" id="allocation-control">
-      <section id="current-dns">
-        <div class="row"><h2>当前 DNS 分流比例</h2><strong class="badge" id="provider">正在读取</strong></div>
-        <div class="measure">
-          <div class="legend" id="current-shares"></div>
-          <div class="shares" id="allocation" hidden>
-            <svg viewBox="0 0 100 1" preserveAspectRatio="none" aria-hidden="true"></svg>
-          </div>
-        </div>
-        <div class="row trend-title"><p id="policy"></p><small id="verified"></small></div>
-        <p class="warn" id="drift" role="alert"></p>
-        <div class="row trend-title"><h3>DNS 检查</h3><strong id="consistency">—</strong></div>
-      </section>
-      <section id="weights">
-        <div class="row"><h2>调整分流比例</h2><strong class="badge locked" id="control-state">正在检查</strong></div>
-        <p id="reason">拖动滑块分配比例，剩余部分给 <span data-primary>主入口</span>（至少 1%）。设为 0% 可暂停，调高比例即可恢复。确认前不会生效。</p>
-        <div id="sliders"></div>
-        <div class="row"><b id="draft">—</b><button id="reset-draft" disabled>撤销修改</button></div>
-        <div class="pair"><button id="preview" disabled>检查方案</button><button id="rollout-apply" class="primary" disabled>下一步：确认修改</button></div>
-        <p id="preview-result" role="status"></p>
-        <p id="rollout-result" role="status"></p>
-        <hr>
-        <button id="primary-only" class="wide" disabled>全部切回 <span data-primary>主入口</span></button>
-        <p id="rollout-status">正在检查能否修改…</p>
-      </section>
-    </div>
-    </div>
+    <div class="dialog-foot"><button id="limit-close" type="button">关闭</button></div>
+  </dialog>
   <dialog id="alias-editor" aria-labelledby="alias-heading">
     <form id="alias-form">
       <h2 id="alias-heading">设置节点别名</h2>
@@ -271,28 +336,6 @@
       <p id="confirm-note"></p>
       <div class="pair"><button id="rollout-cancel" autofocus>取消</button><button id="rollout-confirm" class="primary">确认应用</button></div>
     </dialog>
-    <div data-page="allocation-control" hidden>
-    <div class="layout">
-      <section>
-        <div class="row"><h2>最新解析</h2><span id="state" class="badge"></span></div>
-        <h1 id="addresses">—</h1>
-        <div class="measure">
-          <div class="row"><h3>最近一小时 · 单地址应答占比</h3><small id="count"></small></div>
-          <div class="shares" id="split" hidden>
-            <svg viewBox="0 0 100 1" preserveAspectRatio="none" aria-hidden="true"></svg>
-          </div>
-          <div class="legend" id="sample-shares"></div>
-        </div>
-        <hr>
-        <p id="missing"></p>
-        <p>DNS 应答比例不代表业务请求量。<span data-primary>主入口</span> 的全站 443 连接数不能用于计算各入口的 Token 请求占比。</p>
-      </section>
-      <section>
-        <div class="row"><h2>权威 DNS</h2><small>耗时仅指 DNS 查询</small></div>
-        <div id="answers"></div>
-      </section>
-    </div>
-    </div>
   </main>
 </body>
 </html>

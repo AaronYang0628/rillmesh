@@ -7,6 +7,8 @@ const { join } = require("node:path");
 const { createHash } = require("node:crypto");
 
 function simulate(count) {
+    // Served over plain HTTP from another machine, the preview is not a secure context.
+    if (!crypto.randomUUID) crypto.randomUUID = () => `00000000-0000-4000-8000-${String(Date.now()).slice(-12).padStart(12, "0")}`;
     const revision = "f".repeat(64);
     const ids = ["47", "115", "120", ...Array.from({ length: count - 3 }, (_, i) => `e${String(i + 4).padStart(2, "0")}`)];
     const nodes = ids.map((id, i) => ({ id, address: `192.0.2.${i + 1}`, mode: "relay",
@@ -169,13 +171,13 @@ function page(count, check, withSlb = false) {
     if (!Number.isInteger(count) || count < 3 || count > 10) throw new Error("expected 3–10 nodes");
     const read = file => readFileSync(join(__dirname, file), "utf8");
     const hash = value => `'sha256-${createHash("sha256").update(value).digest("base64")}'`;
-    const css = read("panel.css");
+    const css = read("console.css");
     const js = [`(${simulate})(${count});`, read("capacity.js"), read("members.js"), read("dispatch.js"), read("release.js"), read("load.js"),
         read("observe.js").replaceAll("云端", "模拟端").replaceAll("生产", "模拟")];
     if (check) js.push(`(${check})(${count});`);
     const policy = `default-src 'none'; connect-src 'none'; base-uri 'none'; form-action 'none'; ` +
         `script-src ${js.map(hash).join(" ")}; style-src ${hash(css)}`;
-    return read("observe.html").replace('<link rel="stylesheet" href="panel.css">',
+    return read("observe.html").replace('<link rel="stylesheet" href="console.css">',
         () => `<meta http-equiv="Content-Security-Policy" content="${policy}"><style>${css}</style>`)
         .replace(/<script src="[^"]+" defer><\/script>/g, "")
         .replace('<section id="live"', () => (withSlb ? slbReport() : "") + '<section id="live"')

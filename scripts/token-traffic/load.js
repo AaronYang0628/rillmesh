@@ -8,7 +8,7 @@
     const volume = n => mib(n) < 1024 ? mb(n) : `${(mib(n) / 1024).toFixed(1)} GiB`;
     const number = n => n === null ? "—" : n.toLocaleString("zh-CN");
     const rate = n => n === null ? "—" : `${n.toFixed(2)} Mbps`;
-    let fleet = null, entries = {}, colors = {}, shares = null, weights = null;
+    let fleet = null, entries = {}, shares = null, weights = null;
     const clock = at => new Date(at).toLocaleTimeString("zh-CN", { hour12: false });
     const percent = n => n === null ? "—" : `${n.toFixed(1)}%`;
     const available = d => `${Math.round(mib(d.latest.available))} MiB`;
@@ -18,10 +18,11 @@
     const usage = p => `${p.active} / ${p.limit} · ${percent(p.active / p.limit * 100)}`;
     let tabs = [], hosts = {}, relays = {};
     let view = "compare", primaryMode = "unknown", webHost = {};
-    let dispatchData = {};
+    let dispatchData = {}, epoch = 0;
     window.addEventListener("primary-status", ({ detail }) => {
         primaryMode = detail;
         if (fleet && view === "compare") compare();
+        if (fleet && Object.keys(hosts).length) dispatchPanel.update(fleet, weights, hosts, dispatchData.data, health());
     });
     const incidents = find("failures");
     const incidentFilter = find("incident-filter");
@@ -156,7 +157,9 @@
             relay.incidents = null;
         }
     }
-    incidentFilter.onchange = () => { incidentLimit = 30; showIncidents(); };
+    incidentFilter.onchange = () => { incidentLimit = 30; incidents.scrollTop = 0; showIncidents(); };
+    // A reopened log starts at its summary and newest entries.
+    incidents.ontoggle = () => { incidents.scrollTop = 0; };
     find("incident-more").onclick = () => { incidentLimit += 30; showIncidents(); };
     function focusIncidents() {
         if (location.hash !== "#failures") return;
@@ -164,7 +167,8 @@
         if (!relays[view]) view = Object.keys(relays)[0];
         incidents.open = true;
         render();
-        incidents.scrollIntoView({ block: "start" });
+        // observe.js unhides the page in a later hashchange listener.
+        requestAnimationFrame(() => incidents.scrollIntoView({ block: "start" }));
     }
 
     function line(history, index, start, range, ceiling) {
@@ -174,7 +178,7 @@
             if (value == null || at < start) { last = null; continue; }
             const x = ((at - start) * 480 / range).toFixed(1);
             const y = (69 - value * 65 / ceiling).toFixed(1);
-            path += `${last && at - last < 30000 ? "L" : "M"}${x} ${y}`;
+            path += last && at - last < 30000 ? `L${x} ${y}` : `M${x} ${y}L${x} ${y}`;
             last = at;
         }
         return path;
@@ -223,7 +227,8 @@
         select.value = node.draft ?? "";
         const ready = data && setting?.synced && setting.limit === data.latest.limit &&
             setting.limit === data.totals.originLimit;
-        find("limit-status").textContent = !setting ? "当前仅可查看，请检查管理权限或服务状态。" :
+        find("limit-status").textContent = !data ? "暂时读不到这台节点的负载数据，现在不能调整上限。" :
+            !setting ? "当前仅可查看，请检查管理权限或服务状态。" :
             ready ? `最多同时处理 ${setting.limit} 个请求，入口和回源端已同步。` : `正在确认两端的上限是否都已设为 ${setting.limit}。`;
         select.disabled = writing || !ready;
         find("limit-apply").disabled = select.disabled || Number(select.value) === setting?.limit;
@@ -257,7 +262,9 @@
     find("limit-apply").onclick = async () => {
         const id = view, node = relays[id];
         if (!node || node.writing || find("limit-apply").disabled || !node.setting?.synced) return;
-        const { setting } = node;
+        const { setting } = node, data = hosts[id];
+        // The snapshot may have been replaced since the button was enabled.
+        if (!data || setting.limit !== data.latest.limit || setting.limit !== data.totals.originLimit) return showLimit();
         const limit = Number(select.value), revision = setting.revision;
         if (!confirm(`将 ${nodeName(id)} 与回源端并发上限从 ${setting.limit} 调整为 ${limit}？已有请求会继续。`)) return;
         node.writing = true;
@@ -284,68 +291,167 @@
         }
     };
 
-    function compareCard(id, data, budget) {
-        const card = find("host-" + id);
-        const title = make("div", "", "row");
+    // Same precedence as the topology: an alert outranks missing data, and
+    // missing or unverified data never passes for healthy.
+    function tone(id, list) {
+        if (list.some(item => item.code !== "unverified")) return ["alert", "▲ 告警"];
+        if (!hosts[id]) return ["unknown", "? 无数据"];
+        if (list.length) return ["unknown", "? 待确认"];
+        if (entries[id].dns && weights?.[id] === 0) return ["paused", "○ 已暂停分流"];
+        return ["ok", entries[id].dns ? "● 正常" : "● 未加入 DNS"];
+    }
+
+    // One ledger row per node. The row is built once so that keyboard focus on
+    // the node name survives the periodic redraw.
+    function nodeRow(id) {
+        const body = document.createElement("tbody");
+        body.id = "host-" + id;
+        const row = body.insertRow();
+        row.className = "node-row";
+        const head = make("th", "");
+        head.scope = "row";
+        const open = make("button", "", "node-open");
+        open.type = "button";
+        head.append(open, make("div", "", "node-meta"));
+        row.append(head);
+        for (let i = 0; i < 7; i++) row.insertCell();
+        // The button's click bubbles here, so the whole row is one target.
+        row.onclick = event => {
+            if (!event.target.closest("button") && window.getSelection()?.toString()) return;
+            selectView(id);
+            find("live").scrollIntoView({ block: "start" });
+        };
+        const reason = body.insertRow();
+        reason.className = "node-reason";
+        const cell = reason.insertCell();
+        cell.colSpan = 8;
+        cell.append(make("div", ""));
+        return body;
+    }
+
+    function spark(rows, value, axis, ceiling, label, cap = ceiling) {
+        const ns = "http://www.w3.org/2000/svg";
+        const svg = document.createElementNS(ns, "svg");
+        svg.setAttribute("viewBox", "0 0 480 72");
+        svg.setAttribute("preserveAspectRatio", "none");
+        svg.setAttribute("role", "img");
+        svg.setAttribute("aria-label", label);
+        svg.setAttribute("class", "spark");
+        const path = document.createElementNS(ns, "path");
+        path.setAttribute("d", line(rows.map(r => [r[0], value(r)]), 1, axis.start, axis.range, ceiling));
+        svg.append(path);
+        if (cap < ceiling) {
+            const mark = document.createElementNS(ns, "line");
+            const y = (69 - cap * 65 / ceiling).toFixed(1);
+            for (const [key, value] of [["x1", 0], ["x2", 480], ["y1", y], ["y2", y]]) mark.setAttribute(key, value);
+            svg.append(mark);
+        }
+        return svg;
+    }
+
+    function figure(cell, value, notes = [], chart = null) {
+        const big = make("b", "", "node-value");
+        big.append(value);
+        const captions = notes.filter(Boolean).map(note => typeof note === "string" ? make("small", note) : make("small", ...note));
+        cell.title = captions.map(note => note.textContent).join(" · ");
+        cell.replaceChildren(big, ...(chart ? [chart] : []), ...captions);
+    }
+
+    const share = id => !entries[id].dns ? "仅监控 · 未加入 DNS" : !shares ? "权重未知" :
+        shares[id] ? `DNS ${shares[id]}%` : "已暂停";
+
+    function updateRow(id, data, budget, axis) {
+        const body = find("host-" + id), [row, reason] = body.rows;
+        const list = health()[id] ?? [];
+        const [state, label] = tone(id, list);
+        body.className = "tone-" + state;
+        const relayed = !!relays[id], name = nodeName(id);
         const type = id === "47" && primaryMode !== "compressed" ?
             (primaryMode === "unknown" ? "主入口" : "透传中") : "压缩入口";
-        title.append(make("h2", `${nodeName(id)} · ${type}`, colors[id]));
-        card.replaceChildren(title);
-        const { address, dns, mbps, plannedMbps } = entries[id];
-        const allocation = !dns ? "仅监控 · 未加入 DNS" : !shares ? "权重未知" : shares[id] ? `DNS ${shares[id]}%` : "已暂停";
-        card.append(make("small", `${address} · ${allocation}` +
-            (mbps !== plannedMbps ? ` · 应急 ${mbps}M / 规划 ${plannedMbps}M` : ""), "node-meta"));
-        if (budget) card.append(make("small", `20 分钟出站 P95 · ${rate(budget.tx)} · 规划带宽的 ${percent(budget.tx * 100 / plannedMbps)}`,
-            budget.tx >= 0.85 * plannedMbps ? "warn" : ""));
+        const { address, mbps, plannedMbps } = entries[id];
+        const allocation = share(id);
+        const [head, ...cells] = row.cells;
+        head.querySelector(".node-open").textContent = name;
+        const meta = [make("small", `${address} · ${allocation}`),
+            ...(data ? [make("small", `${clock(data.at)} · ${memoryLabel(data)}` +
+                (mbps !== plannedMbps ? ` · 应急 ${mbps}M` : ""), data.memoryState === "normal" ? "" : "warn")] : [])];
+        head.querySelector(".node-meta").replaceChildren(make("span", `${label} · ${type}`, "node-state"), ...meta);
+        head.title = meta.map(item => item.textContent).join(" · ") + (mbps !== plannedMbps ? ` · 规划 ${plannedMbps}M` : "");
+
+        const text = [...(data ? [] : ["暂时读不到这台节点的负载数据。"]), ...list.map(item => item.text)].join(" ");
+        reason.cells[0].firstChild.textContent = text;
+        reason.hidden = !text;
+
+        const strained = !!budget && budget.tx >= 0.85 * plannedMbps;
+        const p95 = budget ? [[`P95 ${budget.tx.toFixed(2)} · 规划的 ${percent(budget.tx * 100 / plannedMbps)}`,
+            strained ? "warn" : ""]] : [];
         if (!data) {
-            card.append(make("p", "暂时读不到这台节点的负载数据。", "warn"));
+            cells.forEach((cell, i) => { cell.className = ""; figure(cell, "—", i ? [] : p95); });
             return;
         }
-        title.append(make("small", `${clock(data.at)} · ${memoryLabel(data)}`, data.memoryState === "normal" ? "" : "warn"));
-        const grid = make("div", "", "compare-stats");
-        for (const [label, value] of [
-            [`整机 CPU · ${data.cores} 核`, percent(data.latest.cpu)],
-            [`可用内存 · ${Math.round(data.latest.available * 100 / data.total)}%`, available(data)],
-            ["出站", outbound(id, data.latest.tx)], ["入站", rate(data.latest.rx)],
-        ]) {
-            const cell = make("div", "");
-            const reading = make("strong", "");
-            reading.append(value);
-            cell.append(make("small", label), reading);
-            grid.append(cell);
-        }
-        card.append(grid, make("p", `总内存 ${mb(data.total)} · ${relays[id] ? "压缩网关" : "HAProxy"} ${mb(data.edge.current)}`));
+        const rows = axis.series[id] ?? [];
+        const peak = index => {
+            const values = rows.map(r => r[index]).filter(v => v != null);
+            return values.length ? Math.max(...values) : null;
+        };
+        const fixed = n => n === null ? "—" : n.toFixed(2);
+        const [tx, rx, load, cpu, memory, requests, faults] = cells;
         const t = data.totals;
-        const stats = make("div", "", "compare-stats gateway-stats");
-        const values = relays[id] ? [
-            ["近 1 分钟请求", data.interval ? number(data.interval.requests) : "—"], ["累计压缩请求", number(t.encoded)],
-            ["当前并发 / 上限", usage(data.latest)], ["近一小时并发峰值", String(t.peak)],
-            ["累计转发失败", total(t.failures, t.originFailures)], ["并发拒绝 · 503", total(t.rejected, t.originRejected)],
-            ["上游 HTTP 5xx", t.upstream], ["压缩正文节省", saving(t)],
-        ] : [
-            ["全站 HTTPS 当前连接", number(data.tcp)], ["近 1 分钟新建连接", number(data.interval?.connections ?? null)],
-            ["WireGuard 回程", t.wgUp ? "正常" : "异常"], ["SSH 备用回程", t.sshUp ? "正常" : "异常"],
-            ["443 累计接收", volume(t.bytesIn)], ["443 累计发送", volume(t.bytesOut)],
-        ];
-        for (const [label, value] of values) {
-            const cell = make("div", "");
-            cell.append(make("small", label), make("strong", typeof value === "string" ? value : number(value),
-                (typeof value === "number" && value > 0) || value === "异常" ? "fault" : ""));
-            stats.append(cell);
+
+        tx.className = strained ? "strained" : "";
+        figure(tx, outbound(id, data.latest.tx), [`区间峰值 ${fixed(peak(8))}`, ...p95],
+            spark(rows, r => r[8], axis, Math.max(mbps, peak(8) ?? 0), `${name} 出站趋势`, mbps));
+        // Short rows hide the cap beside the value, so the tooltip carries it.
+        tx.title = `标称 ${mbps} Mbps · ${tx.title}`;
+        tx.querySelector(".outbound").title = tx.title;
+        figure(rx, rate(data.latest.rx), [`区间峰值 ${fixed(peak(7))}`],
+            spark(rows, r => r[7], axis, axis.inbound, `${name} 入站趋势`));
+        if (relayed) {
+            const { active, limit } = data.latest;
+            figure(load, `${active} / ${limit}`, [`${percent(active / limit * 100)} · 近一小时峰值 ${t.peak}`],
+                spark(rows, r => r[9], axis, Math.max(limit, peak(9) ?? 0), `${name} 并发趋势`, limit));
+            load.classList.toggle("over", active >= limit);
+        } else {
+            figure(load, number(data.tcp), ["全站 HTTPS 当前连接，不是网关并发"]);
         }
-        card.append(stats, make("p", relays[id] ? `错误按各进程本次启动累计 · 在「${nodeName(id)} · 压缩」查看明细和调整并发` :
-            "全站 443 连接包含其他站点，不能换算为 Sub2API 请求数。"));
+        figure(cpu, percent(data.latest.cpu), [`${data.cores} 核 · 区间峰值 ${percent(peak(6))}`],
+            spark(rows, r => r[6], axis, 100, `${name} CPU 趋势`));
+        const lowest = rows.map(r => r[4]).filter(v => v != null);
+        figure(memory, available(data), [
+            `可用 ${Math.round(data.latest.available * 100 / data.total)}% · 总 ${Math.round(mib(data.total))} MiB`,
+            `最低 ${lowest.length ? Math.round(mib(Math.min(...lowest))) : "—"} · ${relayed ? "网关" : "HAProxy"} ${Math.round(mib(data.edge.current))} MiB`,
+        ], spark(rows, r => r[4], axis, data.total, `${name} 可用内存趋势`));
+
+        if (relayed) {
+            figure(requests, data.interval ? number(data.interval.requests) : "—", [
+                data.interval?.complete === false ? "部分区间" : "",
+                id === "47" && primaryMode !== "compressed" ? "透传连接不计入" : "",
+                `累计压缩 ${number(t.encoded)}`, `正文节省 ${saving(t)}`]);
+        } else {
+            figure(requests, number(data.interval?.connections ?? null), ["新建连接数，不是请求数",
+                data.interval?.complete === false ? "部分区间" : "",
+                `443 累计接收 ${volume(t.bytesIn)}`, `发送 ${volume(t.bytesOut)}`]);
+        }
+        const counts = relayed ? [["转发失败", total(t.failures, t.originFailures)],
+            ["拒绝 503", total(t.rejected, t.originRejected)], ["上游 5xx", t.upstream]] :
+            [["WireGuard", t.wgUp ? "正常" : "异常"], ["SSH 备用", t.sshUp ? "正常" : "异常"]];
+        faults.replaceChildren(...counts.map(([title, value]) => {
+            const item = make("div", "", (typeof value === "number" && value > 0) || value === "异常" ? "fault" : "");
+            item.append(make("span", title), make("b", typeof value === "string" ? value : number(value)));
+            return item;
+        }));
     }
 
     function showPressure() {
         const { stats, sorted, spread, count } = relayCapacity(fleet, weights, hosts, Date.now(), primaryMode === "compressed");
         const grid = find("pool-pressure");
         grid.replaceChildren();
-        find("pressure-period").textContent = `近 1 分钟 · 有效 ${sorted.length}/${count} 台`;
+        find("pressure-period").textContent = !weights ? "近 1 分钟 · 分流比例未知" :
+            `近 1 分钟 · 参与分流 ${sorted.length}/${count} 台有效`;
         const item = (title, value, note) => {
-            const card = make("div", "");
-            card.append(make("small", title), make("b", value), make("small", note));
-            grid.append(card);
+            const figures = make("div", "");
+            figures.append(make("small", title), make("b", value), make("small", note));
+            grid.append(figures);
         };
         if (spread !== null) {
             const high = sorted[0], low = sorted.at(-1);
@@ -354,6 +460,7 @@
                 item(`${title} · ${nodeName(id)}`, percent(100 * s.pressure), `出站 ${rate(s.tx)} · 并发 ${s.used}/${s.limit}`);
             }
             item("负载差距", `${(spread * 100).toFixed(1)} 个百分点`, `${nodeName(high)} 与 ${nodeName(low)}`);
+            grid.lastChild.id = "pool-gap";
             const s = stats[low];
             item(`${nodeName(low)} · 估算出站余量`, rate(Math.max(0, s.budget - s.tx)), `规划带宽 ${rate(s.budget)}`);
         }
@@ -361,78 +468,112 @@
             "至少需要两台正在分流的压缩节点才能对比负载。" : spread === null ?
             "正在收集各节点的带宽和并发数据，数据齐全后会显示对比。" :
             "负载看两项：近一分钟的平均出站带宽使用率和当前并发使用率，取较高的一项。带宽统计包含内网流量。";
+
+        // The headline answers "which node needs attention" before any figure.
+        const states = Object.keys(entries).map(id => ({ id, tone: tone(id, health()[id] ?? [])[0] }));
+        const named = id => make("em", nodeName(id), "tone-" + states.find(s => s.id === id).tone);
+        const alerts = states.filter(s => s.tone === "alert");
+        const missing = states.filter(s => !hosts[s.id]);
+        const unsure = states.filter(s => s.tone === "unknown");
+        const subject = (list, one, many) => list.length === 1 ? ["节点 ", named(list[0].id), ` ${one}`] :
+            [`${list.length} 台节点${many}`];
+        let kind = "ok", parts, compared = false;
+        if (alerts.length) [kind, parts] = ["alert", subject(alerts, "有告警。", "有告警。")];
+        else if (missing.length) [kind, parts] = ["unknown", subject(missing, "暂无数据。", "暂无数据。")];
+        else if (unsure.length) [kind, parts] = ["unknown", subject(unsure, "状态待确认。", "状态待确认。")];
+        else if (!weights) [kind, parts] = ["unknown", ["正在读取 DNS 分流比例。"]];
+        else if (spread === null && count < 2) parts = ["可对比的分流节点不足两台。"];
+        else if (spread === null) [kind, parts] = ["unknown", ["负载对比数据不足。"]];
+        else if (spread < 0.1) parts = [`分流节点负载接近，最高 ${percent(100 * stats[sorted[0]].pressure)}。`];
+        else {
+            parts = [named(sorted[0]), " 最忙，比 ", named(sorted.at(-1)), ` 高 ${Math.round(spread * 100)} 个百分点。`];
+            compared = true;
+        }
+        find("live-title").replaceChildren(...parts);
+        const kicker = find("live-kicker");
+        kicker.className = "hero-kicker tone-" + kind;
+        kicker.textContent = { ok: "● 无告警", alert: "▲ 需关注", unknown: "? 数据不全" }[kind] + (compared ? " · 只比较参与分流的节点" : "");
+        // The headline already states the gap when it can; otherwise keep it as a figure.
+        if (compared) find("pool-gap")?.remove();
     }
+
+    const fitted = window.matchMedia("(min-width: 901px) and (min-height: 560px)");
+    function density() {
+        const table = find("node-table"), room = table.parentElement.clientHeight;
+        // console.css sizes the trend lines from this and the height of the box.
+        table.style.setProperty("--rows", Object.keys(entries).length);
+        // A hidden page reports no height; keep the last choice until it shows.
+        if (!fitted.matches) table.dataset.density = "normal";
+        else if (room) table.dataset.density = Object.keys(entries).length * 86 + 60 > room ? "dense" : "normal";
+        // One line per node has no room for the three labels, so the heading names them.
+        find("failure-scale").textContent = table.dataset.density === "dense" ? "失败 / 503 / 5xx · 累计" : "进程启动后累计";
+    }
+    if (window.ResizeObserver) new ResizeObserver(() => { if (fleet) density(); }).observe(find("node-table").parentElement);
+
     function compare() {
         if (!fleet) return;
-        showPressure();
-        const live = Object.entries(hosts).filter(([, data]) => data);
         const { stats, target, reason } = capacityPlan(fleet, weights, hosts, Date.now(), nodeName);
         find("capacity-plan").textContent = `分流建议（近 20 分钟）：${reason}` + (target ?
             "：" + Object.keys(target).filter(id => weights[id] !== target[id])
                 .map(id => `${nodeName(id)} ${weights[id]}% → ${target[id]}%`).join("，") + "。请先确认后端能承接这些请求。建议不会自动生效。" : "。");
-        for (const id of Object.keys(entries)) compareCard(id, hosts[id], stats[id]);
-        const charts = find("compare-plots");
-        charts.replaceChildren();
-        find("compare-range").textContent = "";
-        if (!live.length) return;
-        const end = Math.max(...live.map(([, d]) => d.at));
+
+        // Every sparkline shares one time axis so that rows can be compared.
+        const live = Object.entries(hosts).filter(([, data]) => data);
+        const end = Math.max(0, ...live.map(([, d]) => d.at));
         const cutoff = end - Number(find("compare-window").value) * 60000;
-        const series = live.map(([id, data]) => [id, data.history.filter(r => r[0] >= cutoff)]);
-        const start = Math.min(...series.map(([, rows]) => rows[0][0]));
-        const range = Math.max(10000, end - start);
-        find("compare-range").textContent = `${clock(start)} — ${clock(end)}`;
-        const ns = "http://www.w3.org/2000/svg";
-        for (const [index, label, format, step] of [
-            [6, "CPU 使用率", percent, 5], [4, "可用内存", mb, 128 * 1048576],
-            [8, "网卡出站", rate, 0.1], [7, "网卡入站", rate, 0.1],
-        ]) {
-            const container = make("div", "");
-            const legend = make("div", "", "plot-legend");
-            const heading = make("div", "", "row");
-            const svg = document.createElementNS(ns, "svg");
-            svg.setAttribute("viewBox", "0 0 480 72");
-            svg.setAttribute("preserveAspectRatio", "none");
-            svg.setAttribute("role", "img");
-            svg.setAttribute("aria-label", label);
-            const peaks = series.map(([, rows]) => {
-                const values = rows.map(r => r[index]).filter(v => v != null);
-                return values.length ? Math.max(...values) : null;
-            });
-            const ceiling = Math.max(1, Math.ceil(Math.max(...peaks) / step)) * step;
-            heading.append(make("h3", label), make("small", `0 – ${format(ceiling)}`));
-            series.forEach(([id, rows], i) => {
-                const color = colors[id];
-                const path = document.createElementNS(ns, "path");
-                path.setAttribute("d", line(rows, index, start, range, ceiling));
-                path.setAttribute("class", color);
-                path.setAttribute("stroke", "currentColor");
-                path.setAttribute("stroke-width", "2");
-                path.setAttribute("fill", "none");
-                svg.append(path);
-                const value = index === 4 ? Math.min(...rows.map(r => r[4])) : peaks[i];
-                legend.append(make("small", `${nodeName(id)} ${index === 4 ? "最低" : "峰值"} ${value === null ? "—" : format(value)}`, color));
-            });
-            container.append(heading, svg, legend);
-            charts.append(container);
-        }
+        const series = Object.fromEntries(live.map(([id, data]) => [id, data.history.filter(r => r[0] >= cutoff)]));
+        const all = Object.values(series).flat();
+        const start = all.length ? Math.min(...all.map(r => r[0])) : 0;
+        const axis = { series, start, range: Math.max(10000, end - start),
+            inbound: Math.max(1, Math.ceil(Math.max(0, ...all.map(r => r[7] ?? 0)) * 10)) / 10 };
+        find("compare-range").textContent = all.length ? `${clock(start)} — ${clock(end)}` : "";
+        find("inbound-scale").textContent = `线顶 ${axis.inbound.toFixed(1)}`;
+        density();
+        for (const id of Object.keys(entries)) updateRow(id, hosts[id], stats[id], axis);
+        showPressure();
     }
 
-    function warnings(data) {
-        const messages = [];
-        if (data.memoryState !== "normal") messages.push("整机可用内存偏低、进程接近上限或出现内存等待，请先减少并发。");
-        if (data.edge.killed + (data.direct?.killed ?? 0) > 0) messages.push("检测到进程曾因内存耗尽被终止。");
+    function issues(data) {
+        const list = [];
+        const add = (code, text) => list.push({ code, text });
+        if (data.memoryState !== "normal") add("memory", "整机可用内存偏低、进程接近上限或出现内存等待，请先减少并发。");
+        if (data.edge.killed + (data.direct?.killed ?? 0) > 0) add("oom", "检测到进程曾因内存耗尽被终止。");
         if (data.direct) {
-            if (data.totals.originLimit === null) messages.push("回源采样缺失，合计数不可用。");
-            else if (data.totals.originLimit !== data.latest.limit) messages.push("两端并发上限尚未同步。");
-            if (data.latest.active >= data.latest.limit) messages.push("并发已满，新增请求可能被拒绝。");
+            if (data.totals.originLimit === null) add("origin", "回源采样缺失，合计数不可用。");
+            else if (data.totals.originLimit !== data.latest.limit) add("sync", "两端并发上限尚未同步。");
+            if (data.latest.active >= data.latest.limit) add("full", "并发已满，新增请求可能被拒绝。");
             const recent = data.history.filter(r => data.at - r[0] < 60000);
-            for (const [name, keys] of [["转发失败", [3, 12]], ["并发拒绝 503", [11, 13]], ["上游 5xx", [14]], ["解压校验失败", [15]]]) {
+            for (const [code, name, keys] of [["forward", "转发失败", [3, 12]], ["reject", "并发拒绝 503", [11, 13]],
+                ["upstream", "上游 5xx", [14]], ["decode", "解压校验失败", [15]]]) {
                 const count = recent.reduce((n, r) => n + keys.reduce((s, k) => s + (r[k] ?? 0), 0), 0);
-                if (count) messages.push(`近 1 分钟检测到 ${name} ${count} 次。`);
+                if (count) add(code, `近 1 分钟检测到 ${name} ${count} 次。`);
             }
         }
-        if (data.totals.wgUp === 0 || data.totals.sshUp === 0) messages.push("Web 回程存在异常，请检查主备链路。");
-        return messages.join(" ");
+        if (data.totals.wgUp === 0 || data.totals.sshUp === 0) add("backhaul", "Web 回程存在异常，请检查主备链路。");
+        return list;
+    }
+
+    // What the topology needs to colour a node. No data is never healthy.
+    function health() {
+        return Object.fromEntries(Object.keys(entries).map(id => {
+            const d = hosts[id], list = d ? issues(d) : [];
+            const add = (code, text) => list.push({ code, text });
+            if (d?.direct && Number.isInteger(d.totals.originActive) && d.totals.originActive >= d.totals.originLimit &&
+                !list.some(item => item.code === "full") && Number.isInteger(d.totals.originLimit)) add("full", "回源端并发已满，新增请求可能被拒绝。");
+            const recent = d?.direct ? d.history.filter(r => d.at - r[0] < 60000) : [];
+            if (d?.direct && (["originFailures", "originRejected", "upstream", "invalid"].some(k => d.totals[k] == null) ||
+                recent.some(r => [3, 11, 12, 13, 14, 15].some(k => r[k] == null)))) add("unverified", "部分错误计数缺失，不能确认没有异常。");
+            if (d && [d.latest.cpu, d.latest.tx, d.latest.rx].some(n => n == null)) add("unverified", "部分实时指标缺失。");
+            if (d && !d.interval?.complete) add("unverified", "最近 1 分钟的采样不完整。");
+            if (id === "47") {
+                // "unverified" is not an alert, but it rules out calling the node healthy.
+                if (!webHost.data) add("unverified", "全站 HTTPS 与回程快照不可用。");
+                else if (!webHost.data.totals.wgUp || !webHost.data.totals.sshUp) add("backhaul", "全站主备线路异常。");
+                if (primaryMode === "unknown") add("unverified", "主入口当前的处理模式未确认。");
+                if (primaryMode === "fallback") add("fallback", "主入口已自动回退为透传，请求未经压缩处理。");
+            }
+            return [id, list];
+        }));
     }
 
     function relay(data) {
@@ -442,7 +583,7 @@
         put("process", "压缩网关内存");
         put("rpm", interval ? `${number(interval.requests)} 次${interval.complete ? "" : "（部分）"}` : "—");
         put("last", latest.requests === null ? "等待下一次采样" :
-            `最近区间 +${latest.requests} · 压缩 +${latest.encoded}`);
+            `最近区间 +${number(latest.requests)} · 压缩 ${number(latest.encoded)}`);
         put("total", number(totals.requests));
         put("tcp", `现有 ${data.tcp} 条 TCP 连接`);
         put("zstd", number(totals.encoded));
@@ -491,7 +632,16 @@
         find("relay-counters").hidden = primary;
         find("relay-plots").hidden = primary;
         find("limit-panel").hidden = primary;
+        find("open-limit").hidden = primary;
         if (primary) web(data); else relay(data);
+        // Everything a short ledger row leaves out.
+        const node = entries[view];
+        const budget = capacityPlan(fleet, weights, hosts, Date.now(), nodeName).stats[view];
+        find("metric-facts").classList.toggle("warn", !!budget && budget.tx >= 0.85 * node.plannedMbps);
+        put("facts", [node.address, share(view),
+            node.mbps !== node.plannedMbps ? `应急 ${node.mbps} Mbps / 规划 ${node.plannedMbps} Mbps` : `标称 ${node.mbps} Mbps`,
+            budget ? `出站 20 分钟 P95 ${budget.tx.toFixed(2)} Mbps（规划的 ${percent(budget.tx * 100 / node.plannedMbps)}）` : "出站 20 分钟 P95 暂无",
+        ].filter(Boolean).join(" · "));
         if (shared) put("scope", "仅统计压缩网关处理的请求，含 HAProxy 健康检查。故障时自动透传的新连接只计入全站统计。");
         put("memory", available(data));
         put("capacity", `总计 ${Math.round(mib(data.total))} MiB · 可用 ${Math.round(100 * latest.available / data.total)}%`);
@@ -526,25 +676,36 @@
         if (!fleet) return;
         for (const button of tabs) button.setAttribute("aria-pressed", String(button.dataset.view === view));
         const both = view === "compare";
-        incidents.hidden = !both && !relays[view];
+        // Each log belongs to one node, so it only shows on that node's page.
+        incidents.hidden = both || !relays[view];
         if (!incidents.hidden) showIncidents();
         find("comparison").hidden = !both;
+        document.querySelector(".load-tabs").hidden = both;
         find("metric-body").hidden = both || !hosts[view];
         const visible = both ? Object.keys(entries) : [view];
         const messages = [];
-        if (webHost.data && visible.includes("47") &&
-            (!webHost.data.totals.wgUp || !webHost.data.totals.sshUp)) messages.push(`${nodeName("47")}：全站主备线路异常。`);
+        const conditions = health();
         for (const id of visible) {
-            const warning = hosts[id] ? warnings(hosts[id]) : "没有最近 35 秒内的有效快照。";
-            if (warning) messages.push(`${nodeName(id)}：${warning}`);
+            const texts = [...(hosts[id] ? [] : ["没有最近 35 秒内的有效快照。"]), ...(conditions[id] ?? []).map(item => item.text)];
+            if (texts.length) messages.push(`${nodeName(id)}：${texts.join(" ")}`);
         }
-        put("warning", messages.join(" "));
+        const shade = both ? "ok" : tone(view, conditions[view] ?? [])[0];
+        // Not a tone- class: those also recolour every word inside.
+        find("metric-body").dataset.tone = shade;
+        find("metric-warning").className = shade === "alert" ? "fault" : "warn";
+        // The overview prints each reason under its own row.
+        put("warning", both ? "" : messages.join(" "));
         put("time", both ? "每 10 秒采集" : hosts[view] ? `采样于 ${clock(hosts[view].at)}` : "");
         put("state", both ? `${visible.filter(id => hosts[id]).length}/${visible.length} 台有数据` :
-            hosts[view] ? memoryLabel(hosts[view]) : "数据不可用");
+            !hosts[view] ? "数据不可用" : shade === "ok" ? memoryLabel(hosts[view]) : tone(view, conditions[view])[1]);
         find("metric-state").classList.toggle("locked", messages.length > 0);
         if (both) compare();
         else if (hosts[view]) details(hosts[view]);
+        // Without a snapshot details() never runs; the dialog must still name this node.
+        if (find("limit-dialog").open) {
+            find("limit-panel").hidden = !relays[view];
+            showLimit();
+        }
     }
 
     async function read(id, url, output) {
@@ -566,34 +727,39 @@
     }
     async function refreshLoad() {
         if (!fleet || busy || document.hidden) return;
-        const current = fleet;
+        const current = fleet, started = epoch;
         busy = true;
         await Promise.all([readDetails(), read("data", "primary-load.json", webHost),
             read("data", "dispatch.json", dispatchData), ...fleet.nodes.map(({ id }) =>
             read(id, `nodes/${fleet.revision}/${id}/load.json`, hosts))]);
-        if (current !== fleet) return;
+        if (current !== fleet || started !== epoch) return;
         busy = false;
-        dispatchPanel.update(fleet, weights, hosts, dispatchData.data);
+        dispatchPanel.update(fleet, weights, hosts, dispatchData.data, health());
         render();
         window.dispatchEvent(new CustomEvent("traffic-capacity", { detail: viewerOnly ? null : { fleet, weights, hosts } }));
     }
     function install(next) {
         fleet = next;
-        entries = {}; colors = {}; hosts = {}; relays = {}; webHost = {};
+        if (find("limit-dialog").open) find("limit-dialog").close();
+        entries = {}; hosts = {}; relays = {}; webHost = {};
         dispatchData = {};
         dispatchPanel.update(null);
         busy = false;
         const bar = document.querySelector(".load-tabs");
-        const cards = document.querySelector(".compare-cards");
+        const ledger = find("node-table");
         tabs = [bar.querySelector('[data-view="compare"]')];
         bar.replaceChildren(...tabs);
-        cards.replaceChildren();
-        find("host-legend").replaceChildren();
+        for (const body of [...ledger.tBodies]) body.remove();
         find("metric-body").hidden = incidents.hidden = true;
         find("comparison").hidden = false;
-        find("compare-plots").replaceChildren();
+        find("pool-pressure").replaceChildren();
+        find("live-title").textContent = "正在收集负载数据…";
+        find("live-kicker").textContent = "状态读取中";
+        find("live-kicker").className = "hero-kicker";
+        bar.hidden = true;
         if (!fleet) {
-            find("pool-pressure").replaceChildren();
+            find("live-title").textContent = "节点清单不可用。";
+            find("live-kicker").textContent = "? 状态未知";
             find("pool-note").textContent = find("pressure-period").textContent = "";
             find("fleet-summary").textContent = "";
             find("capacity-plan").textContent = "";
@@ -601,21 +767,17 @@
             put("state", "未知");
             return;
         }
-        for (const [index, node] of fleet.nodes.entries()) {
+        for (const node of fleet.nodes) {
             const { id, mode } = node;
             entries[id] = node;
-            colors[id] = "abcdefghij"[index];
             if (mode === "relay") relays[id] = {
                 prefix: `nodes/${fleet.revision}/${id}/`, setting: null, pending: null, writing: false, result: "",
             };
-            const tab = make("button", "", colors[id]);
+            const tab = make("button", "");
             tab.dataset.view = id;
             tabs.push(tab);
             bar.append(tab);
-            const card = make("div", "", "compare-card " + colors[id]);
-            card.id = "host-" + id;
-            cards.append(card);
-            find("host-legend").append(make("span", "", colors[id]));
+            ledger.append(nodeRow(id));
         }
         const planned = fleet.nodes.filter(n => n.dns).reduce((sum, n) => sum + n.plannedMbps, 0);
         find("fleet-summary").textContent = `${fleet.nodes.length} 台入口 · ${Object.keys(relays).length} 台压缩 · ` +
@@ -625,18 +787,51 @@
             const saved = sessionStorage.getItem("uptime-load-view");
             if (Object.hasOwn(entries, saved)) view = saved;
         } catch { /* storage may be disabled */ }
-        for (const button of tabs) button.onclick = async () => {
-            if (!fleet) return;
-            view = button.dataset.view;
-            try { sessionStorage.setItem("uptime-load-view", view); } catch { /* optional */ }
-            find("metric-activity").open = false;
-            incidentLimit = 30;
-            render();
-            await readDetails();
-            render();
-        };
+        for (const button of tabs) button.onclick = () => { if (fleet) selectView(button.dataset.view); };
         focusIncidents();
     }
+    async function selectView(id) {
+        const previous = view, focused = document.activeElement;
+        const inside = !!focused?.closest("#comparison, .load-tabs");
+        view = id;
+        try { sessionStorage.setItem("uptime-load-view", view); } catch { /* optional */ }
+        // An open log would cover the node being switched to.
+        find("metric-activity").open = incidents.open = false;
+        incidentLimit = 30;
+        render();
+        if (inside && previous !== id) {
+            const target = id === "compare" ? find("host-" + previous)?.querySelector(".node-open") :
+                document.querySelector(`.load-tabs [data-view="${id}"]`);
+            target?.focus({ preventScroll: true });
+        }
+        await readDetails();
+        render();
+    }
+    function openLimit(id) {
+        if (!relays[id]) return;
+        find("limit-dialog").showModal();
+        selectView(id);
+    }
+    find("open-limit").onclick = () => openLimit(view);
+    find("limit-close").onclick = () => find("limit-dialog").close();
+    window.loadPanel = {
+        openLimit,
+        // Without a fresh inventory the old readings must not stay "normal".
+        stale() {
+            if (!fleet) return;
+            epoch++;
+            busy = false;
+            hosts = {}; webHost = {}; dispatchData = {};
+            shares = weights = null;
+            render();
+            window.dispatchEvent(new CustomEvent("traffic-capacity", { detail: null }));
+        },
+        open(id, page) {
+            if (!Object.hasOwn(entries, id)) return;
+            selectView(id);
+            location.hash = page;
+        },
+    };
     find("compare-window").onchange = compare;
     window.addEventListener("hashchange", focusIncidents);
     let viewerOnly = true;
@@ -648,10 +843,9 @@
             window.dispatchEvent(new CustomEvent("traffic-capacity", { detail: null }));
         }
         if (!detail.fleet || detail.fleet.revision !== fleet?.revision) install(detail.fleet);
-        for (const [i, tab] of tabs.slice(1).entries()) {
+        for (const tab of tabs.slice(1)) {
             const id = tab.dataset.view;
             tab.textContent = `${nodeName(id)} · ${relays[id] ? "压缩" : "主入口"}`;
-            find("host-legend").children[i].textContent = "● " + nodeName(id);
         }
         refreshLoad();
     });
