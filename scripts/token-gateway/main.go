@@ -104,7 +104,7 @@ func main() {
 	host := flag.String("host", "", "public HTTPS hostname")
 	listen := flag.String("listen", "", "listen IP:port")
 	peer := flag.String("peer", "", "private destination IP:port")
-	backup := flag.String("backup", "", "optional second private IP:port for a failed edge TCP dial")
+	backup := flag.String("backup", "", "optional second private IP:port for health traffic and edge TCP dial fallback")
 	cert := flag.String("cert", "", "server certificate file")
 	key := flag.String("key", "", "server key file")
 	ca := flag.String("link-ca", "", "dedicated private link CA file")
@@ -138,10 +138,15 @@ func main() {
 	}
 	link := linkTransport(*peer, *backup, clientTLS(edge, *host, roots, client))
 	var stats counters
+	var upstream http.RoundTripper = link
 	started := time.Now().UnixMilli()
 	stop, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer cancel()
 	if edge {
+		if *backup != "" && *backup != *peer {
+			health := linkTransport(*backup, "", link.TLSClientConfig.Clone())
+			upstream = &healthLink{normal: link, separate: health, stats: &stats}
+		}
 		stats.codec.start(stop, os.Getenv("RILLMESH_COMPRESSION") == "canary", started)
 		go stats.gate.follow(link.Clone())
 	} else if os.Getenv("TOKEN_LIMIT_CONTROL") == "1" {
@@ -157,6 +162,7 @@ func main() {
 		mux := http.NewServeMux()
 		if edge {
 			mux.HandleFunc("GET /compression", stats.codec.report)
+			mux.HandleFunc("GET /link-status", stats.links.report)
 		}
 		mux.HandleFunc("GET /metrics", func(w http.ResponseWriter, _ *http.Request) {
 			fmt.Fprintf(w, "relay_threshold_bytes %d\n", threshold)
@@ -170,7 +176,7 @@ func main() {
 		go func() { log.Fatal(local.ListenAndServe()) }()
 	}
 	server := &http.Server{
-		Addr: *listen, TLSConfig: serverTLS, Handler: relay(*host, *peer, edge, link, &stats),
+		Addr: *listen, TLSConfig: serverTLS, Handler: relay(*host, *peer, edge, upstream, &stats),
 		ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 600 * time.Second, IdleTimeout: 75 * time.Second,
 		MaxHeaderBytes: 64 << 10, ErrorLog: log.New(io.Discard, "", 0),
 	}

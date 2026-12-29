@@ -29,6 +29,7 @@ const (
 
 type counters struct {
 	gate     admission
+	links    linkCounters
 	codec    compression
 	requests atomic.Uint64
 	failures atomic.Uint64
@@ -193,8 +194,11 @@ func relay(host, peer string, edge bool, transport http.RoundTripper, stats *cou
 		Transport:     transport,
 		FlushInterval: -time.Second,
 		ErrorLog:      log.New(io.Discard, "", 0),
-		ErrorHandler: func(w http.ResponseWriter, r *http.Request, _ error) {
+		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
 			stats.failures.Add(1)
+			if edge {
+				stats.links.failure(r, err)
+			}
 			http.Error(w, "relay unavailable", http.StatusBadGateway)
 		},
 		ModifyResponse: func(res *http.Response) error {
@@ -265,6 +269,9 @@ func relay(host, peer string, edge bool, transport http.RoundTripper, stats *cou
 		}
 		defer stats.gate.leave()
 		stats.requests.Add(1)
+		if edge && healthRequest(r) {
+			stats.links.healthRequests.Add(1)
+		}
 		if check {
 			r.Header.Del("Expect")
 			w.WriteHeader(http.StatusContinue)

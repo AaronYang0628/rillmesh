@@ -43,14 +43,15 @@ type limitStatus struct {
 // A reduction affects admission only. Requests hold their place until the
 // proxy (including any SSE or upgraded stream) finishes.
 type admission struct {
-	mu      sync.Mutex
-	current setting
-	active  int
-	waiting int
-	wake    chan struct{}
-	last    [maxLimit + 1]time.Time
-	ack     time.Time
-	path    string
+	mu       sync.Mutex
+	current  setting
+	active   int
+	waiting  int
+	wake     chan struct{}
+	last     [maxLimit + 1]time.Time
+	ack      time.Time
+	lastSync time.Time
+	path     string
 }
 
 func (a *admission) config() setting {
@@ -173,6 +174,7 @@ func (a *admission) syncOnce(link http.RoundTripper) {
 	}
 	a.mu.Lock()
 	a.current = next
+	a.lastSync = time.Now()
 	a.notify()
 	a.mu.Unlock()
 }
