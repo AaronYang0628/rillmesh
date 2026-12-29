@@ -1,0 +1,26 @@
+[Unit]
+Description=Check independent WRQ certificate using the HTTP-01 ClusterIssuer
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=meshoperator
+Group=meshoperator
+Environment=HOME=/home/meshoperator
+WorkingDirectory=/opt/rillmesh/current/services/token-wrq
+ExecStart=/usr/bin/python3 -IB /opt/rillmesh/current/services/token-wrq/certificate.py
+UMask=0077
+TimeoutStartSec=20min
+LimitCORE=0
+NoNewPrivileges=yes
+ProtectHome=read-only
+ProtectSystem=strict
+ReadWritePaths=/home/meshoperator/.local/state/token-wrq
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+CapabilityBoundingSet=

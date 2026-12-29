@@ -1,0 +1,38 @@
+[Unit]
+Description=Locked token secondary preview API
+
+[Service]
+Type=simple
+DynamicUser=yes
+UMask=0077
+WorkingDirectory=/opt/token-secondary-control
+ExecStart=/usr/bin/python3 -I /opt/token-secondary-control/controller.py
+Restart=on-failure
+RestartSec=1s
+TimeoutStopSec=10s
+
+# The process sees only its source and the existing sanitized observer snapshot.
+BindReadOnlyPaths=/opt/rillmesh/current/services/token-secondary/control:/opt/token-secondary-control
+ReadOnlyPaths=/run/uptime-traffic
+ProtectSystem=strict
+ProtectHome=tmpfs
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectProc=invisible
+ProcSubset=pid
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+SystemCallArchitectures=native

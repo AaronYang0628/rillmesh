@@ -1,0 +1,32 @@
+[Unit]
+Description=Token secondary candidate private mTLS origin
+After=network-online.target
+Wants=network-online.target
+ConditionPathExists=/etc/token-secondary/origin.conf
+
+[Service]
+Type=exec
+DynamicUser=yes
+Environment=GOMAXPROCS=2 GOMEMLIMIT=320MiB
+EnvironmentFile=/etc/token-secondary/origin.conf
+LoadCredential=link-ca:/etc/token-secondary/link/ca.pem
+LoadCredential=server-cert:/etc/token-secondary/link/origin.pem
+LoadCredential=server-key:/etc/token-secondary/link/origin.key
+ExecStart=/opt/token-secondary/candidate/token-gateway -mode=origin -host=token.gateway.invalid -listen=${ORIGIN_BIND} -peer=${INGRESS_ADDR} -metrics=127.0.0.1:19842 -cert=%d/server-cert -key=%d/server-key -link-ca=%d/link-ca
+Restart=no
+TimeoutStopSec=615s
+NoNewPrivileges=yes
+PrivateDevices=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+CapabilityBoundingSet=
+LimitCORE=0
+UMask=0077
+MemoryMax=448M
+TasksMax=64

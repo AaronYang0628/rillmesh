@@ -1,0 +1,107 @@
+ROSTemplateFormatVersion: '2015-09-01'
+Description: 'Traffic 示例区域节点跨账号委派。只创建 RAM 角色及策略；默认只读，不创建连接、路由、安全组或密钥。'
+Parameters:
+  OperatorArn:
+    Type: String
+    Description: '当面核对 47 所属账号中已创建的 traffic-vpc-ops 身份 ARN，不是密钥。'
+    AllowedPattern: '^acs:ram::[0-9]{10,20}:(user|role)/traffic-vpc-ops$'
+  VpcId:
+    Type: String
+    Description: '本机所属的示例区域 VPC ID'
+    AllowedPattern: '^vpc-[a-z0-9]+$'
+  SwitchId:
+    Type: String
+    Description: '本机主网卡所在交换机 ID'
+    AllowedPattern: '^vsw-[a-z0-9]+$'
+  TableId:
+    Type: String
+    Description: '该交换机实际绑定的路由表 ID'
+    AllowedPattern: '^vtb-[a-z0-9]+$'
+  GroupId:
+    Type: String
+    Description: '本机安全组 ID，只读'
+    AllowedPattern: '^sg-[a-z0-9]+$'
+  AccessMode:
+    Type: String
+    Default: Inspect
+    AllowedValues: [Inspect, Request, Accept]
+    Description: 'Inspect 只读。Request / Accept 额外允许在本账号发起 / 接受对等连接（不限单个 VPC），以及增删指定路由表内的自定义路由。'
+Conditions:
+  Requester:
+    Fn::Equals: [{Ref: AccessMode}, Request]
+  Manage:
+    Fn::Or:
+      - Requester
+      - Fn::Equals: [{Ref: AccessMode}, Accept]
+Resources:
+  Member:
+    Type: ALIYUN::RAM::Role
+    Properties:
+      RoleName: traffic-vpc-peer
+      IgnoreExisting: false
+      MaxSessionDuration: 3600
+      AssumeRolePolicyDocument:
+        Version: '1'
+        Statement:
+          - Effect: Allow
+            Action: sts:AssumeRole
+            Principal:
+              RAM:
+                - Ref: OperatorArn
+  InspectPolicy:
+    Type: ALIYUN::RAM::ManagedPolicy
+    Properties:
+      PolicyName: TrafficPeerInspect
+      IgnoreExisting: false
+      Roles:
+        - Fn::GetAtt: [Member, RoleName]
+      PolicyDocument:
+        Version: '1'
+        Statement:
+          - Effect: Allow
+            Action: ['vpc:DescribeVpcAttribute']
+            Resource:
+              - Fn::Sub: 'acs:vpc:cn-example:${ALIYUN::TenantId}:vpc/${VpcId}'
+          - Effect: Allow
+            Action: ['vpc:DescribeVSwitchAttributes']
+            Resource:
+              - Fn::Sub: 'acs:vpc:cn-example:${ALIYUN::TenantId}:vswitch/${SwitchId}'
+          - Effect: Allow
+            Action: ['vpc:DescribeRouteEntryList']
+            Resource:
+              - Fn::Sub: 'acs:vpc:cn-example:${ALIYUN::TenantId}:routetable/${TableId}'
+          - Effect: Allow
+            Action: ['ecs:DescribeSecurityGroupAttribute']
+            Resource:
+              - Fn::Sub: 'acs:ecs:cn-example:${ALIYUN::TenantId}:securitygroup/${GroupId}'
+          - Effect: Allow
+            Action: ['vpc:ListVpcPeerConnections', 'vpc:GetVpcPeerConnectionAttribute']
+            Resource:
+              - Fn::Sub: 'acs:vpc:*:${ALIYUN::TenantId}:vpcpeer/*'
+  PeerPolicy:
+    Type: ALIYUN::RAM::ManagedPolicy
+    Condition: Manage
+    Properties:
+      PolicyName: TrafficPeerManage
+      IgnoreExisting: false
+      Roles:
+        - Fn::GetAtt: [Member, RoleName]
+      PolicyDocument:
+        Version: '1'
+        Statement:
+          - Effect: Allow
+            Action:
+              - Fn::If: [Requester, 'vpc:CreateVpcPeerConnection', 'vpc:AcceptVpcPeerConnection']
+            Resource: ['*']
+          - Effect: Allow
+            Action: ['vpc:CreateRouteEntry', 'vpc:DeleteRouteEntry']
+            Resource:
+              - Fn::Sub: 'acs:vpc:cn-example:${ALIYUN::TenantId}:routetable/${TableId}'
+Outputs:
+  MemberRoleArn:
+    Description: '给 47 运维账号的角色 ARN。它是角色标识，不是登录凭证。'
+    Value:
+      Fn::GetAtt: [Member, Arn]
+  AccessMode:
+    Value:
+      Ref: AccessMode

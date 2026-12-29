@@ -1,0 +1,34 @@
+[Unit]
+Description=Token secondary candidate HTTPS edge
+After=network-online.target
+Wants=network-online.target
+ConditionPathExists=/etc/token-secondary/edge.conf
+
+[Service]
+Type=exec
+DynamicUser=yes
+Environment=GOMAXPROCS=2 GOMEMLIMIT=256MiB
+EnvironmentFile=/etc/token-secondary/edge.conf
+LoadCredential=public-cert:/etc/token-secondary/public/fullchain.pem
+LoadCredential=public-key:/etc/token-secondary/public/privkey.pem
+LoadCredential=link-ca:/etc/token-secondary/link/ca.pem
+LoadCredential=client-cert:/etc/token-secondary/link/edge.pem
+LoadCredential=client-key:/etc/token-secondary/link/edge.key
+ExecStart=/opt/token-secondary/candidate/token-gateway -mode=edge -host=token.gateway.invalid -listen=127.0.0.1:19843 -metrics=127.0.0.1:19844 -peer=${ORIGIN_ADDR} -backup=${BACKUP_ADDR} -cert=%d/public-cert -key=%d/public-key -client-cert=%d/client-cert -client-key=%d/client-key -link-ca=%d/link-ca
+Restart=no
+TimeoutStopSec=615s
+NoNewPrivileges=yes
+PrivateDevices=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+CapabilityBoundingSet=
+LimitCORE=0
+UMask=0077
+MemoryMax=384M
+TasksMax=64

@@ -1,0 +1,22 @@
+#!/bin/sh
+set -eu
+test "$(hostname)" = gateway-controller
+for user in root token-wrq; do
+    if [ "$user" = root ]; then
+        cfg=$(ssh -TG edge-node3-demo)
+    else
+        cfg=$(ssh -TG -l token-wrq edge-node3-demo)
+    fi
+    printf '%s\n' "$cfg" | awk -v expected="$user" '
+        $1=="hostname" { host=$2 }
+        $1=="port" { port=$2 }
+        $1=="user" { user=$2 }
+        $1=="stricthostkeychecking" { strict=$2 }
+        $1=="forwardagent" { agent=$2 }
+        $1~/^(localforward|remoteforward|proxycommand|proxyjump|hostkeyalias)$/ { bad=1 }
+        END {exit (bad || user!=expected || port!="22" || host!="198.51.100.13" ||
+                   (strict!="true" && strict!="yes") || agent!="no")}'
+done
+pin=$(ssh-keygen -F 198.51.100.13 -f "$HOME/.ssh/known_hosts" |
+    awk '$2=="ssh-ed25519"' | ssh-keygen -lf - | awk '{print $2}')
+test "$pin" = "SHA256:ZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZ"

@@ -1,0 +1,67 @@
+#!/usr/bin/env node
+"use strict";
+
+const { readFleet, dnsIds } = require("./scripts/token-traffic/fleet.cjs");
+const { configuration } = require("./scripts/token-traffic/configuration.cjs");
+const { dispatch } = require("./scripts/token-traffic/dispatch.cjs");
+
+const usage = `Usage: ./rillmesh status [--json]
+Status:
+Read the local DNS and scheduler snapshots for the example fleet. No network or writes.
+Exit: 0 complete, 1 unavailable, 2 invalid arguments, 3 partial.
+Complete data is not a deployment health check.`;
+
+function status(fleet, dns, matrix, now) {
+    const issues = [];
+    const ids = dnsIds(fleet);
+    const weights = dns.fleet === fleet.revision ? dns.weights : null;
+    if (!weights) issues.push({ code: "DNS_UNAVAILABLE" });
+    const nodes = ids.map(id => {
+        const row = matrix.fleet === fleet.revision ? matrix.fronts[id] : null;
+        const node = { id, dnsPercent: weights?.[id] ?? null, mode: row?.mode ?? null,
+            observedAt: row?.at ?? null, feedAt: row?.feedAt ?? null, workers: null };
+        if (!row || row.mode === "unknown") issues.push({ id, code: "FRONT_UNAVAILABLE" });
+        if (!row) return node;
+        if (now - row.feedAt > 35000) issues.push({ id, code: "STALE_FEED" });
+        else if (ids.some(k => !row.nodes[k])) issues.push({ id, code: "INCOMPLETE_POOL" });
+        else node.workers = row.nodes;
+        return node;
+    });
+    return { schemaVersion: 1, command: "status", status: issues.length ? "partial" : "complete",
+        at: now, fleet: fleet.revision, dnsObservedAt: dns.observedAt ?? null, nodes, issues };
+}
+
+async function main(args) {
+    const json = args.includes("--json");
+    function fail(code, message, exit) {
+        if (json) console.log(JSON.stringify({ schemaVersion: 1, status: "error", code }));
+        else console.error(message);
+        return exit;
+    }
+    if (!args.length || args.join(" ") === "--help" || args.join(" ") === "status --help") {
+        console.log(usage);
+        return 0;
+    }
+    if (args[0] !== "status" || args.length !== (json ? 2 : 1)) {
+        return fail("INVALID_ARGUMENTS", usage, 2);
+    }
+    const fleet = await readFleet();
+    if (!fleet) return fail("FLEET_UNAVAILABLE", "Cannot validate local inventory. Check the local snapshot source.", 1);
+    const [dns, matrix] = await Promise.all([configuration(fleet), dispatch(fleet)]);
+    const result = status(fleet, dns, matrix, Date.now());
+    if (json) console.log(JSON.stringify(result));
+    else {
+        console.log("ID\tDNS\tFRONT\tREADY\tINFLIGHT (by front)");
+        for (const n of result.nodes) {
+            const pool = n.workers && Object.values(n.workers);
+            const total = key => pool.reduce((sum, w) => sum + w[key], 0);
+            console.log([n.id, n.dnsPercent === null ? "?" : `${n.dnsPercent}%`, n.mode ?? "?",
+                pool ? `${total("ready")}/${pool.length}` : "?", pool ? total("inflight") : "?"].join("\t"));
+        }
+        for (const issue of result.issues) console.error(issue.id ?? "fleet", issue.code);
+    }
+    return result.issues.length ? 3 : 0;
+}
+
+if (require.main === module) main(process.argv.slice(2)).then(code => { process.exitCode = code; });
+module.exports = { status };

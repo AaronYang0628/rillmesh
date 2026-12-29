@@ -1,0 +1,10 @@
+#!/bin/sh
+set -eu
+test "$(hostname)" = gateway-controller
+ssh -TG -l token-secondary edge-node2-demo | awk '
+$1 == "hostname" { host = $2 }
+$1 == "port" { port = $2 }
+$1 == "user" { user = $2 }
+$1 == "remoteforward" || $1 == "localforward" { bad = 1 }
+END { exit (bad || host != "198.51.100.12" || port != "22" || user != "token-secondary") }
+'

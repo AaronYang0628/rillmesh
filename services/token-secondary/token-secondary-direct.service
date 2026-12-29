@@ -1,0 +1,37 @@
+[Unit]
+Description=Direct token HTTPS tests by explicit hostname, no DNS publication
+Wants=network-online.target token-secondary-edge.service
+After=network-online.target nftables.service token-secondary-edge.service
+ConditionPathExists=/etc/token-secondary/direct-guard.nft
+ConditionPathExists=/etc/token-secondary/direct-route.nft
+
+[Service]
+Type=notify
+NotifyAccess=main
+DynamicUser=yes
+UMask=0077
+Environment=GOMAXPROCS=2 GOMEMLIMIT=64MiB
+ExecStartPre=+/usr/sbin/nft -f /etc/token-secondary/direct-guard.nft
+ExecStart=/opt/token-secondary/candidate/token-direct -direct-test
+ExecStartPost=+/usr/sbin/nft -f /etc/token-secondary/direct-route.nft
+ExecStopPost=-+/usr/sbin/nft delete table ip token_secondary_direct
+TimeoutStartSec=20s
+Restart=on-failure
+RestartSec=3s
+NoNewPrivileges=yes
+PrivateDevices=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+CapabilityBoundingSet=
+LimitCORE=0
+MemoryMax=96M
+TasksMax=48
+
+[Install]
+WantedBy=multi-user.target

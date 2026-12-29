@@ -1,0 +1,31 @@
+[Unit]
+Description=Renew the token-secondary production candidate certificate
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=meshoperator
+Group=meshoperator
+WorkingDirectory=/opt/rillmesh/current/services/token-secondary/acme
+Environment=HOME=/home/meshoperator
+Environment=HTTP_PROXY=http://10.224.0.10:17890
+Environment=HTTPS_PROXY=http://10.224.0.10:17890
+Environment=http_proxy=http://10.224.0.10:17890
+Environment=https_proxy=http://10.224.0.10:17890
+Environment=PYTHONDONTWRITEBYTECODE=1
+UMask=0077
+ExecStart=/opt/rillmesh/current/services/token-secondary/acme/bin/issue-renew.sh
+TimeoutStartSec=30min
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=/home/meshoperator/.local/state/token-secondary/acme
+ReadOnlyPaths=/home/meshoperator/.aliyun-keys /home/meshoperator/.local/venvs/alidns
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+LockPersonality=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true

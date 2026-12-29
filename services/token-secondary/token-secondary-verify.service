@@ -1,0 +1,33 @@
+[Unit]
+Description=Source-limited token candidate validation ingress
+Requires=token-secondary-edge.service
+After=token-secondary-edge.service
+ConditionPathExists=/etc/token-secondary/verification-source
+ConditionPathExists=/etc/token-secondary/verification.nft
+
+[Service]
+Type=exec
+DynamicUser=yes
+UMask=0077
+Environment=GOMAXPROCS=2 GOMEMLIMIT=64MiB
+LoadCredential=source:/etc/token-secondary/verification-source
+ExecStartPre=+/usr/sbin/nft -c -f /etc/token-secondary/verification.nft
+ExecStartPre=+/usr/sbin/nft -f /etc/token-secondary/verification.nft
+ExecStart=/opt/token-secondary/candidate/token-sni -allow-file=%d/source
+ExecStopPost=-+/usr/sbin/nft delete table ip token_secondary_candidate
+RuntimeMaxSec=2h
+Restart=no
+NoNewPrivileges=yes
+PrivateDevices=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+CapabilityBoundingSet=
+LimitCORE=0
+MemoryMax=96M
+TasksMax=48

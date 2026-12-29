@@ -1,0 +1,28 @@
+#!/bin/bash
+set -euo pipefail
+[[ $(hostname) == worker-5.example.invalid ]]
+host=token.gateway.invalid
+chain=/etc/token-e05/public/fullchain.pem
+served() {
+    timeout 6 openssl s_client -connect "127.0.0.1:$1" -servername "$host" \
+        -verify_return_error -verify_hostname "$host" -CAfile /etc/ssl/certs/ca-certificates.crt \
+        </dev/null 2>/dev/null | openssl x509 -noout -fingerprint -sha256
+}
+systemctl is-active --quiet traffic-slb
+expected=$(openssl x509 -in "$chain" -noout -fingerprint -sha256)
+[[ -n $expected ]]
+current=$(served 23443)
+[[ $current != "$expected" ]] || exit 0
+# The existing edge renewer validates and replaces the pair first. Wait for
+# it to serve the same certificate, and never interrupt an active transfer.
+[[ $(served 19843) == "$expected" ]] || exit 1
+curl -q --noproxy '*' -fsS --max-time 3 http://127.0.0.1:23444/metrics |
+    awk '/^slb_inflight\{/ {sum+=$2; n++} END {exit !(n==5 && sum==0)}'
+connections=$(ss -Hnt state established '( sport = :23443 )')
+[[ -z $connections ]] || exit 0
+systemctl restart traffic-slb
+for _ in {1..15}; do
+    if [[ $(served 23443) == "$expected" ]]; then exit 0; fi
+    sleep 1
+done
+exit 1

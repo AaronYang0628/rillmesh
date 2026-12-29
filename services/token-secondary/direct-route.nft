@@ -1,0 +1,3 @@
+add chain ip token_secondary_direct direct_prerouting { type nat hook prerouting priority -110; policy accept; }
+add rule ip token_secondary_direct direct_prerouting iifname "eth0" fib daddr type local tcp dport 443 counter redirect to :19848
+add rule ip token_secondary_direct direct_prerouting iifname "eth0" fib daddr type local tcp dport 80 counter redirect to :19849

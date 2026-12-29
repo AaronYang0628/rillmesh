@@ -1,0 +1,11 @@
+[Unit]
+Description=Check for queued Traffic node tasks
+After=token-fleet-members.socket
+
+[Timer]
+OnActiveSec=3s
+OnUnitInactiveSec=10s
+AccuracySec=1s
+
+[Install]
+WantedBy=timers.target

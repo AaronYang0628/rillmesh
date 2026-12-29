@@ -1,0 +1,10 @@
+[Unit]
+Description=Check for newly completed 115 incident intervals
+
+[Timer]
+OnActiveSec=3s
+OnUnitInactiveSec=30s
+AccuracySec=2s
+
+[Install]
+WantedBy=timers.target
