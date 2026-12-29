@@ -102,3 +102,13 @@ python3 -IB tools/check_public.py
 ```sh
 CHROMIUM="$(command -v chromium)" node --test scripts/token-traffic/fleet-browser.test.cjs
 ```
+
+## 提交前检查
+
+每次新克隆后，在仓库根目录启用本地 Git 钩子：
+
+```sh
+git config --local core.hooksPath .githooks
+```
+
+如果已有自定义钩子，请在原 `pre-commit` 中调用 `python3 -IB tools/check_public.py --staged` 并传递失败状态。检查扫描本次将提交的完整暂存区，部分暂存时以 Git 中的内容为准。命中后修正文件并重新 `git add`。不带 `--staged` 的命令检查工作区，包括未忽略的新文件。新增截图仍需人工复核。

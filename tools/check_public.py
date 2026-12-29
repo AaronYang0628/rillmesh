@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Check the public export; report locations, never the matched values."""
+import argparse
 import hashlib
 import ipaddress
 from pathlib import Path
@@ -37,20 +38,37 @@ def issues(line):
             yield label
 
 
-def main():
-    raw = subprocess.check_output(["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"], cwd=ROOT)
-    errors = 0
-    for name in raw.decode().split("\0"):
-        if not name:
+def entries(staged):
+    # Respect Git's GIT_INDEX_FILE, including the temporary index for a partial commit.
+    flags = ["--stage"] if staged else ["--cached", "--others", "--exclude-standard"]
+    raw = subprocess.check_output(["git", "ls-files", "-z", *flags], cwd=ROOT)
+    for entry in raw.decode().split("\0"):
+        if not entry:
             continue
-        path = ROOT / name
-        if path.is_symlink() or any(issues(name)) or name.endswith((".key", ".pem", ".sops.yaml", ".bundle")):
-            print("Disallowed path or symlink (name withheld)")
+        if staged:
+            metadata, name = entry.split("\t", 1)
+            mode, oid, stage = metadata.split()
+            yield name, stage == "0" and mode in ("100644", "100755"), oid
+        else:
+            path = ROOT / entry
+            if path.is_symlink() or path.exists():
+                yield entry, not path.is_symlink() and path.is_file(), None
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--staged", action="store_true", help="scan the complete Git index instead of local files")
+    args = parser.parse_args()
+    errors = 0
+    for name, regular, oid in entries(args.staged):
+        if not regular or not name.isprintable() or any(issues(name)) or name.endswith((".key", ".pem", ".sops.yaml", ".bundle")):
+            print("Disallowed path or file type (name withheld)")
             errors += 1
             continue
-        if not path.exists():  # local deletion before staging
-            continue
-        data = path.read_bytes()
+        if oid is not None:
+            data = subprocess.check_output(["git", "--no-replace-objects", "cat-file", "blob", oid], cwd=ROOT)
+        else:
+            data = (ROOT / name).read_bytes()
         if b"\0" in data:
             if REVIEWED_IMAGES.get(name) != hashlib.sha256(data).hexdigest():
                 print(f"{name}: unreviewed binary")
@@ -64,4 +82,7 @@ def main():
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    try:
+        sys.exit(main())
+    except (OSError, UnicodeError, subprocess.CalledProcessError):
+        sys.exit("Public source scan failed: unreadable file, Git object or encoding.")
